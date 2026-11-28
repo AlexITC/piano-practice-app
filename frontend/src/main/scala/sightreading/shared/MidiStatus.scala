@@ -15,7 +15,13 @@ final case class MidiDevice(id: String, name: String)
 /** Wording and visibility rules for the MIDI controls, kept free of the DOM so they can be tested. */
 object MidiText {
 
-  def message(status: MidiStatus, devices: List[MidiDevice], selected: Option[String]): String =
+  def message(
+      status: MidiStatus,
+      devices: List[MidiDevice],
+      selected: Option[String],
+      keyboardFallback: Boolean = true
+  ): String = {
+    val fallback = if (keyboardFallback) " The on-screen keyboard still works." else ""
     status match {
       case MidiStatus.Idle | MidiStatus.Requesting =>
         "Waiting for permission. If your browser asks, choose Allow."
@@ -26,11 +32,12 @@ object MidiText {
           case None    => "Choose a device to play with."
         }
       case MidiStatus.Denied =>
-        "MIDI access was denied. Allow it in the browser's site settings. The on-screen keyboard still works."
-      case MidiStatus.Failed(_) => "Couldn't start MIDI. The on-screen keyboard still works."
+        s"MIDI access was denied. Allow it in the browser's site settings.$fallback"
+      case MidiStatus.Failed(_) => s"Couldn't start MIDI.$fallback"
       case MidiStatus.Unsupported =>
-        "Web MIDI isn't supported in this browser. Use Chrome or Edge. The on-screen keyboard still works."
+        s"Web MIDI isn't supported in this browser. Use Chrome or Edge.$fallback"
     }
+  }
 
   /** The picker is only useful when there is something to choose between. */
   def showPicker(devices: List[MidiDevice]): Boolean = devices.size > 1
