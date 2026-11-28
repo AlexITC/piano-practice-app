@@ -12,8 +12,9 @@ import org.scalajs.dom
 import sightreading.frontend.audio.Synth
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
+import sightreading.frontend.storage.Storage
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, InputMode, LibraryScan, LoopRange, MidiFile, PitchEvent, Practice, PracticeOutcome, Song, SongNote, TrackMode}
+import sightreading.shared.{AutoPlay, Bars, EffectTheme, InputMode, LibraryScan, LoopRange, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, Song, SongNote, StoredSettings, TrackMode}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -118,6 +119,13 @@ object PracticeApp {
     val pass = Var(1)
     val position = Var("")
     val wake = new ScreenWakeLock
+    val reducedMotion = dom.window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    val theme = Var(EffectTheme.parse(Storage.read(StoredSettings.EffectThemeKey), reducedMotion))
+    val effects = new ParticleSystem(scala.util.Random)
+    val repeats = Repeats.of(song)
+    // Strikes wait here until the next frame, which knows the canvas width the key positions depend on.
+    var pendingStrikes = Vector.empty[(Int, Int)]
+    var userTracks = Map.empty[Int, Int]
     var practice = Practice.startAt(Vector.empty, song.ppq, 0)
     var autoNotes = Vector.empty[SongNote]
     var held = Set.empty[Int]
@@ -137,6 +145,8 @@ object PracticeApp {
       progress.set((0, chords.size))
       if (resetPass) pass.set(1)
       stalled = false
+      pendingStrikes = Vector.empty
+      effects.clear()
       synth.allOff()
     }
     restart(true)
@@ -151,15 +161,21 @@ object PracticeApp {
         wake.keyPressed(dom.window.performance.now())
         held += pitch
         synth.noteOn(pitch, InputMode.Midi)
+        val chordTracks = practice.current.map(_.tracks).getOrElse(Map.empty)
         val (next, outcome) = practice.press(pitch)
         practice = next
         outcome match {
-          case PracticeOutcome.Wrong     => wrong += pitch -> (clock + WrongFlashMs)
-          case PracticeOutcome.ChordDone => progress.set((practice.index, practice.chords.size))
-          case _                         => ()
+          case PracticeOutcome.Wrong => wrong += pitch -> (clock + WrongFlashMs)
+          case PracticeOutcome.Hit | PracticeOutcome.ChordDone =>
+            val track = chordTracks.getOrElse(pitch, 0)
+            userTracks += pitch -> track
+            pendingStrikes :+= (pitch -> track)
+            if (outcome == PracticeOutcome.ChordDone) progress.set((practice.index, practice.chords.size))
+          case PracticeOutcome.Ignored => ()
         }
       case NoteEvent.Off(pitch) =>
         held -= pitch
+        userTracks -= pitch
         synth.noteOff(pitch)
     }
 
@@ -186,6 +202,7 @@ object PracticeApp {
           case PitchEvent.On(p)  => synth.noteOn(p, InputMode.Midi)
           case PitchEvent.Off(p) => synth.noteOff(p)
         }
+        AutoPlay.starts(autoNotes, before, after).foreach(n => pendingStrikes :+= (n.pitch -> n.track))
         // While the song waits for the learner, whatever played by itself goes quiet instead of droning on.
         if (waiting && !stalled) synth.allOff()
         stalled = waiting
@@ -210,9 +227,25 @@ object PracticeApp {
         val ctx = canvas.ref.getContext("2d").asInstanceOf[dom.CanvasRenderingContext2D]
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
         val waitingFor = practice.current.filter(c => after >= c.tick).fold(Set.empty[Int])(_.pitches -- practice.hits)
-        val lit = if (waiting) held else held ++ AutoPlay.sounding(autoNotes, after)
-        val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, wrong.keySet, waitingFor)
+        val autoLit = if (waiting) Map.empty[Int, Int] else AutoPlay.sounding(autoNotes, after)
+        val litTrack = userTracks.filter((pitch, _) => held(pitch)) ++ autoLit
+        val lit = held ++ autoLit.keys
+        val currentTheme = theme.now()
+        val dtSeconds = dt / 1000.0
+        effects.step(dtSeconds)
+        def emitAt(pitch: Int): (Double, Double) = (PracticeCanvas.keyCenter(pitch, cssWidth), PracticeCanvas.keyWidthPx(pitch, cssWidth))
+        pendingStrikes.foreach { (pitch, track) =>
+          val (cx, kw) = emitAt(pitch)
+          effects.strike(currentTheme, cx, PracticeCanvas.LaneHeight.toDouble, kw, track)
+        }
+        pendingStrikes = Vector.empty
+        litTrack.foreach { (pitch, track) =>
+          val (cx, kw) = emitAt(pitch)
+          effects.sustain(currentTheme, cx, PracticeCanvas.LaneHeight.toDouble, kw, track, dtSeconds)
+        }
+        val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, litTrack, wrong.keySet, waitingFor, currentTheme, repeats)
         PracticeCanvas.draw(ctx, cssWidth, frameData)
+        EffectLayer.draw(ctx, effects.particles, currentTheme)
         val _ = dom.window.requestAnimationFrame(loopFrame)
       }
 
@@ -236,6 +269,22 @@ object PracticeApp {
           marginLeft := "16px",
           "Zoom: ",
           slider(PracticeCanvas.MinPxPerBeat, PracticeCanvas.MaxPxPerBeat, zoom.signal, v => zoom.set(v))
+        ),
+        label(
+          marginLeft := "16px",
+          "Effects: ",
+          select(
+            inContext { el =>
+              onChange.mapToValue --> { v =>
+                el.ref.blur()
+                val chosen = EffectTheme.parse(Some(v), reducedMotion)
+                theme.set(chosen)
+                Storage.write(StoredSettings.EffectThemeKey, chosen.toString)
+              }
+            },
+            EffectTheme.values.toSeq.map(t => option(value := t.toString, t.toString)),
+            value <-- theme.signal.map(_.toString)
+          )
         ),
         button(
           tpe := "button",

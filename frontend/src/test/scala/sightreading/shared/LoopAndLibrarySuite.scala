@@ -42,8 +42,10 @@ class LoopAndLibrarySuite extends munit.FunSuite {
     assertEquals(AutoPlay.events(notes, -1, 0), List(On(60)))
     assertEquals(AutoPlay.events(notes, 160, 160), Nil)
     assertEquals(AutoPlay.events(notes, 300, 100), Nil) // a jump back plays nothing
-    assertEquals(AutoPlay.sounding(notes, 160), Set(60, 62))
-    assertEquals(AutoPlay.sounding(notes, 400), Set.empty[Int])
+    assertEquals(AutoPlay.sounding(notes, 160), Map(60 -> 0, 62 -> 0))
+    assertEquals(AutoPlay.sounding(notes, 400), Map.empty[Int, Int])
+    assertEquals(AutoPlay.starts(notes, 50, 160), Seq(notes(1), notes(2)))
+    assertEquals(AutoPlay.starts(notes, 160, 50), Nil)
   }
 
   test("wake lock is held for a minute after the last key") {

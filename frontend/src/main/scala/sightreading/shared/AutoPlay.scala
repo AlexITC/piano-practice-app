@@ -17,9 +17,13 @@ object AutoPlay {
         notes.filter(n => within(n.start)).map(n => PitchEvent.On(n.pitch)).toList
     }
 
-  /** The pitches sounding at a position, for lighting the keys. */
-  def sounding(notes: Seq[SongNote], position: Double): Set[Int] =
-    notes.filter(n => n.start <= position && position < n.end).map(_.pitch).toSet
+  /** The notes that start in (from, to], for the strike effect. */
+  def starts(notes: Seq[SongNote], from: Double, to: Double): Seq[SongNote] =
+    if (to <= from) Nil else notes.filter(n => n.start > from && n.start <= to)
+
+  /** The pitches sounding at a position and the track each is from, for lighting the keys. */
+  def sounding(notes: Seq[SongNote], position: Double): Map[Int, Int] =
+    notes.filter(n => n.start <= position && position < n.end).map(n => n.pitch -> n.track).toMap
 }
 
 /** The screen stays awake while keys are played and for a minute after the last one. */

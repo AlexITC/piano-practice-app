@@ -1,7 +1,7 @@
 package sightreading.shared
 
-/** Notes that start together: the learner has to play all of them to move on. */
-final case class Chord(tick: Int, pitches: Set[Int])
+/** Notes that start together: the learner has to play all of them to move on. `tracks` says which track each pitch is from. */
+final case class Chord(tick: Int, pitches: Set[Int], tracks: Map[Int, Int] = Map.empty)
 
 enum PracticeOutcome {
   case Hit // a needed note, the chord is not complete yet
@@ -47,13 +47,14 @@ object Practice {
   def chords(notes: Seq[SongNote], ppq: Int): Vector[Chord] = {
     val tolerance = math.max(ppq / 32, 1)
     val sorted = notes.sortBy(_.start).toVector
-    val groups = sorted.foldLeft(Vector.empty[(Int, Set[Int])]) { (acc, n) =>
+    val groups = sorted.foldLeft(Vector.empty[Chord]) { (acc, n) =>
       acc.lastOption match {
-        case Some((tick, ps)) if n.start - tick <= tolerance => acc.init :+ ((tick, ps + n.pitch))
-        case _                                              => acc :+ ((n.start, Set(n.pitch)))
+        case Some(c) if n.start - c.tick <= tolerance =>
+          acc.init :+ c.copy(pitches = c.pitches + n.pitch, tracks = c.tracks.updated(n.pitch, n.track))
+        case _ => acc :+ Chord(n.start, Set(n.pitch), Map(n.pitch -> n.track))
       }
     }
-    groups.map((tick, ps) => Chord(tick, ps))
+    groups
   }
 
   /** A fresh run that begins `leadTicks` before the first chord, so its notes fall in from above. */
