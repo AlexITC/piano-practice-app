@@ -6,7 +6,6 @@ object StoredSettings {
   val HandKey: String = "sightreading.hand"
   val LanguageKey: String = "sightreading.language"
   val MutedKey: String = "sightreading.muted"
-  val EffectThemeKey: String = "sightreading.effect-theme"
   val RecordSingleKey: String = "sightreading.record.single"
   val RecordBothKey: String = "sightreading.record.both"
 

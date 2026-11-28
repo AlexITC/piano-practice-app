@@ -12,9 +12,8 @@ import org.scalajs.dom
 import sightreading.frontend.audio.Synth
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
-import sightreading.frontend.storage.Storage
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, EffectTheme, InputMode, LibraryScan, LoopRange, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, Song, SongNote, StoredSettings, TrackMode}
+import sightreading.shared.{AutoPlay, Bars, EffectTheme, InputMode, LibraryScan, LoopRange, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, SessionParams, SessionState, Song, SongNote, TrackMode}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -67,7 +66,7 @@ object PracticeApp {
       h1(songName.fold("Practice from a MIDI file")(n => s"Practice: ${LibraryScan.title(n)}")),
       songName.fold[Modifier[HtmlElement]](emptyMod)(_ => p(a(href := "gallery.html", "Back to the library"))),
       child <-- song.signal.combineWith(needAccess.signal).map {
-        case (Some(s), _) => session(s, midi, synth)
+        case (Some(s), _) => session(s, songName, midi, synth)
         case (None, Some(h)) =>
           div(
             p("The browser needs your permission to read the library folder again."),
@@ -110,17 +109,25 @@ object PracticeApp {
       )
     )
 
-  private def session(song: Song, midi: MidiInput, synth: Synth): HtmlElement = {
-    val modes = Var(song.tracks.map(t => t.index -> (if (t.index == 0) TrackMode.Practice else TrackMode.Auto)).toMap)
-    val loop = Var(LoopRange.full(song))
-    val bpm = Var(song.bpm)
-    val zoom = Var(PracticeCanvas.DefaultPxPerBeat)
+  private def session(song: Song, songName: Option[String], midi: MidiInput, synth: Synth): HtmlElement = {
+    val reducedMotion = dom.window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    val defaults = SessionParams.defaults(song, reducedMotion)
+    // A link can carry the settings; whatever is missing or invalid in it is the default.
+    val linked = new dom.URLSearchParams(dom.window.location.search)
+    val initial = SessionParams.decode(
+      SessionParams.Keys.flatMap(k => Option(linked.get(k)).map(v => k -> v.take(40))).toMap,
+      defaults,
+      song
+    )
+    val modes = Var(initial.modes.zipWithIndex.map((m, i) => i -> m).toMap)
+    val loop = Var(initial.loop)
+    val bpm = Var(initial.bpm)
+    val zoom = Var(initial.zoom)
     val progress = Var((0, 0))
     val pass = Var(1)
     val position = Var("")
     val wake = new ScreenWakeLock
-    val reducedMotion = dom.window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    val theme = Var(EffectTheme.parse(Storage.read(StoredSettings.EffectThemeKey), reducedMotion))
+    val theme = Var(initial.theme)
     val effects = new ParticleSystem(scala.util.Random)
     val repeats = Repeats.of(song)
     // Strikes wait here until the next frame, which knows the canvas width the key positions depend on.
@@ -177,6 +184,30 @@ object PracticeApp {
         held -= pitch
         userTracks -= pitch
         synth.noteOff(pitch)
+    }
+
+    val state: Signal[SessionState] =
+      Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal).map { (b, z, l, m, t) =>
+        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t)
+      }
+
+    // The address bar follows the settings (without adding history entries), so a link reproduces them.
+    def writeUrl(s: SessionState): Unit = {
+      val params = new dom.URLSearchParams()
+      songName.foreach(params.set("song", _))
+      SessionParams.encode(s, defaults, song).foreach((k, v) => params.set(k, v))
+      val query = params.toString
+      try dom.window.history.replaceState(null, "", if (query.isEmpty) dom.window.location.pathname else s"${dom.window.location.pathname}?$query")
+      catch { case _: Throwable => () } // some browsers throttle or refuse address changes; the page works without
+    }
+
+    def resetToDefaults(): Unit = {
+      modes.set(defaults.modes.zipWithIndex.map((m, i) => i -> m).toMap)
+      loop.set(defaults.loop)
+      bpm.set(defaults.bpm)
+      zoom.set(defaults.zoom)
+      theme.set(defaults.theme)
+      restart(true)
     }
 
     val strip = new TimelineStrip(song, () => loop.now(), applyLoop)
@@ -251,6 +282,7 @@ object PracticeApp {
 
     div(
       midi.events --> Observer[NoteEvent](onNote),
+      state.changes.debounce(300) --> Observer[SessionState](writeUrl),
       onMountCallback(_ => { val _ = dom.window.requestAnimationFrame(loopFrame) }),
       onUnmountCallback { _ =>
         running = false
@@ -261,14 +293,14 @@ object PracticeApp {
         marginTop := "12px",
         label(
           "Tempo: ",
-          slider(20, 200, bpm.signal, v => bpm.set(v)),
+          slider(SessionParams.MinBpm, SessionParams.MaxBpm, bpm.signal, v => bpm.set(v)),
           " ",
           child.text <-- bpm.signal.map(b => s"$b bpm")
         ),
         label(
           marginLeft := "16px",
           "Zoom: ",
-          slider(PracticeCanvas.MinPxPerBeat, PracticeCanvas.MaxPxPerBeat, zoom.signal, v => zoom.set(v))
+          slider(SessionParams.MinZoom, SessionParams.MaxZoom, zoom.signal, v => zoom.set(v))
         ),
         label(
           marginLeft := "16px",
@@ -277,9 +309,7 @@ object PracticeApp {
             inContext { el =>
               onChange.mapToValue --> { v =>
                 el.ref.blur()
-                val chosen = EffectTheme.parse(Some(v), reducedMotion)
-                theme.set(chosen)
-                Storage.write(StoredSettings.EffectThemeKey, chosen.toString)
+                theme.set(EffectTheme.parse(Some(v), reducedMotion))
               }
             },
             EffectTheme.values.toSeq.map(t => option(value := t.toString, t.toString)),
@@ -291,6 +321,12 @@ object PracticeApp {
           marginLeft := "16px",
           "Restart",
           onClick --> { _ => restart(true) }
+        ),
+        button(
+          tpe := "button",
+          marginLeft := "8px",
+          "Reset to defaults",
+          onClick --> { _ => resetToDefaults() }
         )
       ),
       loopEditor(song, loop, bpm, applyLoop),

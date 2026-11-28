@@ -1,0 +1,46 @@
+package sightreading.shared
+
+class SessionParamsSuite extends munit.FunSuite {
+
+  private val notes = Vector(SongNote(60, 0, 3000, 0))
+  // 4/4, 480 ppq, 2 tracks, 80 bpm; the song is 2 bars long.
+  private val song = Song(480, Vector(SongTrack(0, "A", notes), SongTrack(1, "B", notes.map(_.copy(track = 1)))), 80, 4, 480)
+  private val defaults = SessionParams.defaults(song, reducedMotion = false)
+
+  test("defaults: first track practised, others play themselves, whole song") {
+    assertEquals(defaults, SessionState(80, 120, LoopRange(0, 3840), Vector(TrackMode.Practice, TrackMode.Auto), EffectTheme.Neon))
+    assertEquals(SessionParams.defaults(song, reducedMotion = true).theme, EffectTheme.Plain)
+  }
+
+  test("nothing is written for the defaults") {
+    assertEquals(SessionParams.encode(defaults, defaults, song), Vector.empty[(String, String)])
+  }
+
+  test("only what differs is written, and it round trips") {
+    val changed = defaults.copy(
+      bpm = 95,
+      loop = LoopRange(1920, 3360),
+      modes = Vector(TrackMode.Auto, TrackMode.Hidden),
+      theme = EffectTheme.Flames
+    )
+    val pairs = SessionParams.encode(changed, defaults, song)
+    assertEquals(pairs, Vector("bpm" -> "95", "from" -> "2.1", "to" -> "2.4", "tracks" -> "ah", "fx" -> "Flames"))
+    assertEquals(SessionParams.decode(pairs.toMap, defaults, song), changed)
+  }
+
+  test("invalid or missing values fall back to the defaults") {
+    val q = Map("bpm" -> "9999", "zoom" -> "abc", "from" -> "2.9", "to" -> "3", "tracks" -> "x", "fx" -> "Lasers")
+    assertEquals(SessionParams.decode(q, defaults, song), defaults)
+    assertEquals(SessionParams.decode(Map.empty, defaults, song), defaults)
+  }
+
+  test("a loop needs both ends, is snapped into the song and may be given backwards") {
+    assertEquals(SessionParams.decode(Map("from" -> "2"), defaults, song).loop, defaults.loop)
+    assertEquals(SessionParams.decode(Map("from" -> "9", "to" -> "1"), defaults, song).loop, defaults.loop)
+    assertEquals(SessionParams.decode(Map("from" -> "2.3", "to" -> "1.2"), defaults, song).loop, LoopRange(480, 2880))
+  }
+
+  test("a short tracks string only changes the tracks it names") {
+    assertEquals(SessionParams.decode(Map("tracks" -> "h"), defaults, song).modes, Vector(TrackMode.Hidden, TrackMode.Auto))
+  }
+}
