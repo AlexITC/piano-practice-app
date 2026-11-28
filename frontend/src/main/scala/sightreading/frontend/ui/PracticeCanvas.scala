@@ -2,7 +2,7 @@ package sightreading.frontend.ui
 
 import org.scalajs.dom
 
-import sightreading.shared.{KeyboardLayout, LoopRange, PitchRange, Song}
+import sightreading.shared.{EffectTheme, KeyboardLayout, LoopRange, PitchRange, Repeats, Song}
 
 /** Draws the falling notes and the 88-key keyboard on one canvas, so lane and keys always line up. */
 object PracticeCanvas {
@@ -19,6 +19,22 @@ object PracticeCanvas {
   val TrackColors: Vector[String] = Vector("#2f80ed", "#f2994a", "#27ae60", "#bb6bd9", "#eb5757", "#56ccf2")
   def color(track: Int): String = TrackColors(track % TrackColors.size)
 
+  private def channels(hex: String): (Int, Int, Int) =
+    (Integer.parseInt(hex.substring(1, 3), 16), Integer.parseInt(hex.substring(3, 5), 16), Integer.parseInt(hex.substring(5, 7), 16))
+
+  def rgba(hex: String, alpha: Double): String = {
+    val (r, g, b) = channels(hex)
+    s"rgba($r,$g,$b,$alpha)"
+  }
+
+  /** `hex` moved `t` of the way to `other` (both `#rrggbb`). */
+  def mix(hex: String, other: String, t: Double): String = {
+    val (r, g, b) = channels(hex)
+    val (r2, g2, b2) = channels(other)
+    def part(a: Int, c: Int): Int = math.round(a + (c - a) * t).toInt
+    s"rgb(${part(r, r2)},${part(g, g2)},${part(b, b2)})"
+  }
+
   private val keys = KeyboardLayout.keys(Range)
   private val keyByPitch = keys.map(k => k.pitch -> k).toMap
   private val whiteCount = KeyboardLayout.whiteCount(Range)
@@ -31,8 +47,11 @@ object PracticeCanvas {
       pxPerBeat: Int,
       loop: LoopRange,
       held: Set[Int],
+      litTrack: Map[Int, Int], // pitch -> track, for the pitches whose note is being played
       wrong: Set[Int],
-      waitingFor: Set[Int]
+      waitingFor: Set[Int],
+      theme: EffectTheme,
+      repeats: Repeats
   )
 
   def draw(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame): Unit = {
@@ -40,6 +59,9 @@ object PracticeCanvas {
     drawLane(ctx, width, f)
     drawKeyboard(ctx, width, f)
   }
+
+  def keyCenter(pitch: Int, width: Double): Double = x(keyByPitch(pitch), width) + w(keyByPitch(pitch), width) / 2
+  def keyWidthPx(pitch: Int, width: Double): Double = w(keyByPitch(pitch), width)
 
   private def x(k: KeyboardLayout.Key, width: Double): Double = KeyboardLayout.leftPercent(k, whiteCount) / 100 * width
   private def w(k: KeyboardLayout.Key, width: Double): Double = KeyboardLayout.widthPercent(k, whiteCount) / 100 * width
@@ -62,8 +84,14 @@ object PracticeCanvas {
     ctx.fillRect(0, y(f.loop.start.toDouble) - 1, width, 2)
     ctx.fillStyle = "#f2c94c"
     ctx.fillRect(0, y(f.loop.end.toDouble) - 1, width, 2)
+    drawBeams(ctx, width, f)
+    val glow = f.theme != EffectTheme.Plain
     f.song.tracks.filter(t => f.shown(t.index)).foreach { t =>
       ctx.fillStyle = color(t.index)
+      if (glow) {
+        ctx.shadowColor = color(t.index)
+        ctx.shadowBlur = 12
+      }
       t.notes.foreach { n =>
         val top = y(n.end.toDouble)
         val bottom = y(n.start.toDouble)
@@ -74,7 +102,8 @@ object PracticeCanvas {
             val height = math.max(bottom - top - NoteGapPx, 2.0)
             val left = x(k, width) + inset
             val noteWidth = w(k, width) - 2 * inset
-            ctx.fillStyle = color(t.index)
+            // Neighbouring notes of one pitch alternate in tone, so a fast repeat reads as separate notes.
+            ctx.fillStyle = if (f.repeats.alternate(n)) mix(color(t.index), "#ffffff", 0.45) else color(t.index)
             ctx.fillRect(left, bottom - NoteGapPx - height, noteWidth, height)
             // The bright edge is where the key is struck.
             ctx.fillStyle = "rgba(255,255,255,0.85)"
@@ -82,8 +111,47 @@ object PracticeCanvas {
           }
         }
       }
+      ctx.shadowBlur = 0
     }
+    drawRunBadges(ctx, width, f, pxPerTick)
     ctx.restore()
+  }
+
+  /** A light column above every key that is being played. */
+  private def drawBeams(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame): Unit =
+    if (f.theme == EffectTheme.Neon || f.theme == EffectTheme.Sparks) {
+      val beam = 150.0
+      f.litTrack.foreach { (pitch, track) =>
+        keyByPitch.get(pitch).foreach { k =>
+          val g = ctx.createLinearGradient(0, LaneHeight, 0, LaneHeight - beam)
+          g.addColorStop(0, rgba(color(track), 0.5))
+          g.addColorStop(1, rgba(color(track), 0))
+          ctx.fillStyle = g
+          ctx.fillRect(x(k, width), LaneHeight - beam, w(k, width), beam)
+        }
+      }
+    }
+
+  /** "x4" above a run of repeats that is short enough to read as one block. */
+  private def drawRunBadges(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, pxPerTick: Double): Unit = {
+    ctx.font = "bold 11px sans-serif"
+    ctx.textAlign = "center"
+    ctx.lineWidth = 3
+    ctx.strokeStyle = "#15171c"
+    ctx.fillStyle = "#ffffff"
+    f.repeats.runs.filter(r => f.shown(r.track)).foreach { r =>
+      val top = LaneHeight - (r.end - f.position) * pxPerTick
+      val bottom = LaneHeight - (r.start - f.position) * pxPerTick
+      if (bottom - top < 90 && bottom > 0 && top < LaneHeight) {
+        keyByPitch.get(r.pitch).foreach { k =>
+          val label = s"×${r.count}"
+          val cx = x(k, width) + w(k, width) / 2
+          val ty = math.max(top - 6, 12.0)
+          ctx.strokeText(label, cx, ty)
+          ctx.fillText(label, cx, ty)
+        }
+      }
+    }
   }
 
   /** A line on every beat, stronger with a number on every bar. */
@@ -112,7 +180,12 @@ object PracticeCanvas {
     ctx.translate(0, LaneHeight)
     def fill(k: KeyboardLayout.Key): String =
       if (f.wrong(k.pitch)) "#d93025"
-      else if (f.held(k.pitch)) (if (k.isBlack) "#2f6fb0" else "#9ad0ff")
+      else if (f.held(k.pitch)) {
+        f.litTrack.get(k.pitch).filter(_ => f.theme != EffectTheme.Plain) match {
+          case Some(track) => if (k.isBlack) color(track) else mix(color(track), "#ffffff", 0.55)
+          case None        => if (k.isBlack) "#2f6fb0" else "#9ad0ff"
+        }
+      }
       else if (f.waitingFor(k.pitch)) (if (k.isBlack) "#d4a017" else "#ffe08a")
       else if (k.isBlack) "#222"
       else "#fff"

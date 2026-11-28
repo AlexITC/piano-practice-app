@@ -8,7 +8,14 @@ class PracticeSuite extends munit.FunSuite {
 
   test("chords group notes that start together and keep order") {
     val cs = Practice.chords(Seq(note(64, 480), note(60, 0), note(48, 0), note(65, 485), note(67, 960)), 480)
-    assertEquals(cs, Vector(Chord(0, Set(60, 48)), Chord(480, Set(64, 65)), Chord(960, Set(67))))
+    assertEquals(
+      cs,
+      Vector(
+        Chord(0, Set(60, 48), Map(60 -> 0, 48 -> 0)),
+        Chord(480, Set(64, 65), Map(64 -> 0, 65 -> 0)),
+        Chord(960, Set(67), Map(67 -> 0))
+      )
+    )
   }
 
   test("a close but distinct onset (triplet) is its own chord") {
