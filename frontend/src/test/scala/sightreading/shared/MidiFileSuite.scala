@@ -53,6 +53,14 @@ class MidiFileSuite extends munit.FunSuite {
     assertEquals(MidiFile.parse(file(1, 96, Seq(t))).toOption.get.bpm, 120)
   }
 
+  test("reads the first time signature, 4/4 when absent") {
+    val sixEight = Seq(0, 0xff, 0x58, 4, 6, 3, 24, 8) ++ Seq(0, 0x90, 60, 64, 10, 0x80, 60, 0) ++ end
+    val song = MidiFile.parse(file(1, 96, Seq(sixEight))).toOption.get
+    assertEquals((song.beatsPerBar, song.beatTicks, song.barTicks), (6, 48, 288)) // eighth-note beats
+    val plain = MidiFile.parse(file(1, 96, Seq(Seq(0, 0x90, 60, 64, 10, 0x80, 60, 0) ++ end))).toOption.get
+    assertEquals((plain.beatsPerBar, plain.beatTicks), (4, 96))
+  }
+
   test("rejects what is not a usable MIDI file") {
     assert(MidiFile.parse(Array[Byte](1, 2, 3)).isLeft)
     assert(MidiFile.parse(file(1, 0x8000 | 25, Seq(end))).isLeft) // SMPTE

@@ -1,46 +1,100 @@
 package sightreading.frontend.ui
 
+import scala.concurrent.Future
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.scalajs.js
 import scala.scalajs.js.typedarray.Int8Array
-import scala.util.{Failure, Success}
+import scala.util.{Failure, Success, Try}
 
 import com.raquo.laminar.api.L.*
 import org.scalajs.dom
 
 import sightreading.frontend.audio.Synth
 import sightreading.frontend.input.{MidiInput, NoteEvent}
-import sightreading.shared.{InputMode, MidiFile, Practice, PracticeOutcome, Song}
+import sightreading.frontend.library.Library
+import sightreading.frontend.system.ScreenWakeLock
+import sightreading.shared.{AutoPlay, Bars, InputMode, LibraryScan, LoopRange, MidiFile, PitchEvent, Practice, PracticeOutcome, Song, SongNote, TrackMode}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
 
   private val WrongFlashMs = 600.0
-  private val LeadBeats = 3
+  private val LeadBeats = 2
   private val MaxFrameMs = 100.0
 
   def apply(): HtmlElement = {
+    val songName = Option(new dom.URLSearchParams(dom.window.location.search).get("song")).filter(LibraryScan.isSafeName)
     val song = Var(Option.empty[Song])
     val error = Var(Option.empty[String])
+    val needAccess = Var(Option.empty[Library.Handle])
     val midi = new MidiInput
     val synth = new Synth
     List("pointerdown", "keydown", "touchstart", "click").foreach { name =>
       dom.window.addEventListener(name, (_: dom.Event) => synth.start(), true)
     }
+
+    def accept(blob: dom.Blob): Unit =
+      readBytes(blob).onComplete {
+        case Success(bytes) =>
+          MidiFile.parse(bytes) match {
+            case Right(s) => error.set(None); song.set(Some(s))
+            case Left(e)  => error.set(Some(e))
+          }
+        case Failure(_) => error.set(Some("Couldn't read that file"))
+      }
+
+    def openFromLibrary(h: Library.Handle, name: String): Unit =
+      Library.readFile(h, name).onComplete {
+        case Success(file) => accept(file)
+        case Failure(_)    => error.set(Some(s"Couldn't read $name from the library folder"))
+      }
+
+    def start(name: String): Unit =
+      Library.loadHandle().onComplete {
+        case Success(Some(h)) =>
+          Library.hasAccess(h).onComplete {
+            case Success(true) => openFromLibrary(h, name)
+            case _             => needAccess.set(Some(h))
+          }
+        case Success(None) => error.set(Some("No library folder yet. Choose one in the library."))
+        case Failure(_)    => error.set(Some("Couldn't open the library folder"))
+      }
+
     div(
       cls := "layout",
-      h1("Practice from a MIDI file"),
-      child <-- song.signal.map {
-        case None    => picker(song, error)
-        case Some(s) => session(s, midi, synth)
+      onMountCallback(_ => songName.foreach(start)),
+      h1(songName.fold("Practice from a MIDI file")(n => s"Practice: ${LibraryScan.title(n)}")),
+      songName.fold[Modifier[HtmlElement]](emptyMod)(_ => p(a(href := "gallery.html", "Back to the library"))),
+      child <-- song.signal.combineWith(needAccess.signal).map {
+        case (Some(s), _) => session(s, midi, synth)
+        case (None, Some(h)) =>
+          div(
+            p("The browser needs your permission to read the library folder again."),
+            button(
+              tpe := "button",
+              "Allow access",
+              onClick --> { _ =>
+                Library.requestAccess(h).onComplete {
+                  case Success(true) =>
+                    needAccess.set(None)
+                    songName.foreach(openFromLibrary(h, _))
+                  case _ => error.set(Some("Access to the library folder was not granted"))
+                }
+              }
+            )
+          )
+        case (None, None) => if (songName.isDefined) p("Loading...") else picker(accept, error)
       },
       child.maybe <-- error.signal.map(_.map(m => p(role := "alert", color := "#d93025", m)))
     )
   }
 
-  private def picker(song: Var[Option[Song]], error: Var[Option[String]]): HtmlElement =
+  private def readBytes(blob: dom.Blob): Future[Array[Byte]] =
+    blob.arrayBuffer().toFuture.map(buf => new Int8Array(buf).toArray)
+
+  private def picker(onFile: dom.Blob => Unit, error: Var[Option[String]]): HtmlElement =
     div(
-      p("Choose a MIDI file from your computer. To practise another one, reload the page."),
+      p("Choose a MIDI file from your computer."),
       input(
         tpe := "file",
         accept := ".mid,.midi,audio/midi",
@@ -48,15 +102,7 @@ object PracticeApp {
           onChange --> { _ =>
             Option(el.ref.files.item(0)).foreach { file =>
               if (file.size > MidiFile.MaxBytes) error.set(Some(s"File is too large (limit ${MidiFile.MaxBytes / 1000} KB)"))
-              else
-                file.arrayBuffer().toFuture.onComplete {
-                  case Success(buf) =>
-                    MidiFile.parse(new Int8Array(buf).toArray) match {
-                      case Right(s) => error.set(None); song.set(Some(s))
-                      case Left(e)  => error.set(Some(e))
-                    }
-                  case Failure(_) => error.set(Some("Couldn't read that file"))
-                }
+              else onFile(file)
             }
           }
         }
@@ -64,24 +110,45 @@ object PracticeApp {
     )
 
   private def session(song: Song, midi: MidiInput, synth: Synth): HtmlElement = {
-    val selected = Var(Set(song.tracks.head.index))
+    val modes = Var(song.tracks.map(t => t.index -> (if (t.index == 0) TrackMode.Practice else TrackMode.Auto)).toMap)
+    val loop = Var(LoopRange.full(song))
     val bpm = Var(song.bpm)
+    val zoom = Var(PracticeCanvas.DefaultPxPerBeat)
     val progress = Var((0, 0))
-    var practice = Practice.start(Vector.empty, song.ppq, 0)
+    val pass = Var(1)
+    val position = Var("")
+    val wake = new ScreenWakeLock
+    var practice = Practice.startAt(Vector.empty, song.ppq, 0)
+    var autoNotes = Vector.empty[SongNote]
     var held = Set.empty[Int]
     var wrong = Map.empty[Int, Double]
+    var stalled = false
     var clock = 0.0
+    val bars = song.lengthTicks / song.barTicks
 
-    def restart(): Unit = {
-      val notes = song.tracks.filter(t => selected.now().contains(t.index)).flatMap(_.notes)
-      val chords = Practice.chords(notes, song.ppq)
-      practice = Practice.start(chords, song.ppq, LeadBeats.toDouble * song.ppq)
+    // A new run of the loop. The learner's tracks decide the chords; the auto-play tracks sound as the song passes.
+    def restart(resetPass: Boolean): Unit = {
+      val r = loop.now()
+      def notesOf(mode: TrackMode): Vector[SongNote] =
+        song.tracks.filter(t => modes.now()(t.index) == mode).flatMap(_.notes).filter(n => n.start >= r.start && n.start < r.end)
+      val chords = Practice.chords(notesOf(TrackMode.Practice), song.ppq)
+      autoNotes = notesOf(TrackMode.Auto)
+      practice = Practice.startAt(chords, song.ppq, (r.start - LeadBeats * song.beatTicks).toDouble)
       progress.set((0, chords.size))
+      if (resetPass) pass.set(1)
+      stalled = false
+      synth.allOff()
     }
-    restart()
+    restart(true)
+
+    def applyLoop(r: LoopRange): Unit = {
+      loop.set(r) // also re-syncs the text fields when the typed values were adjusted
+      restart(true)
+    }
 
     def onNote(ev: NoteEvent): Unit = ev match {
       case NoteEvent.On(pitch) =>
+        wake.keyPressed(dom.window.performance.now())
         held += pitch
         synth.noteOn(pitch, InputMode.Midi)
         val (next, outcome) = practice.press(pitch)
@@ -96,6 +163,7 @@ object PracticeApp {
         synth.noteOff(pitch)
     }
 
+    val strip = new TimelineStrip(song, () => loop.now(), applyLoop)
     val canvas = canvasTag(
       display.block,
       width := "100%",
@@ -103,15 +171,34 @@ object PracticeApp {
     )
     var running = true
     var last = 0.0
+    lazy val loopFrame: js.Function1[Double, Unit] = frame(_)
 
-    lazy val loop: js.Function1[Double, Unit] = frame(_)
     def frame(now: Double): Unit =
       if (running) {
         val dt = math.min(if (last == 0.0) 0.0 else now - last, MaxFrameMs)
         last = now
         clock = now
+        val before = practice.position
         practice = practice.advance(dt * bpm.now() * song.ppq / 60000.0)
+        val after = practice.position
+        val waiting = practice.current.exists(c => after >= c.tick)
+        AutoPlay.events(autoNotes, before, after).foreach {
+          case PitchEvent.On(p)  => synth.noteOn(p, InputMode.Midi)
+          case PitchEvent.Off(p) => synth.noteOff(p)
+        }
+        // While the song waits for the learner, whatever played by itself goes quiet instead of droning on.
+        if (waiting && !stalled) synth.allOff()
+        stalled = waiting
+        if (practice.finished && after >= loop.now().end) {
+          pass.update(_ + 1)
+          restart(false)
+        }
+        wake.tick(now)
         wrong = wrong.filter(_._2 > clock)
+        val shown = song.tracks.map(_.index).filter(i => modes.now()(i) != TrackMode.Hidden).toSet
+        val bar = math.min((math.max(after, 0.0) / song.barTicks).toInt + 1, bars)
+        position.set(s"Bar $bar / $bars, ${Bars.formatTime(after, song, bpm.now())} / ${Bars.formatTime(song.lengthTicks.toDouble, song, bpm.now())}")
+        strip.draw(after, shown)
         val cssWidth = canvas.ref.clientWidth
         val dpr = dom.window.devicePixelRatio
         val pxW = math.round(cssWidth * dpr).toInt
@@ -122,74 +209,134 @@ object PracticeApp {
         }
         val ctx = canvas.ref.getContext("2d").asInstanceOf[dom.CanvasRenderingContext2D]
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-        val waiting = practice.current.filter(c => practice.position >= c.tick).fold(Set.empty[Int])(_.pitches -- practice.hits)
-        PracticeCanvas.draw(ctx, cssWidth, PracticeCanvas.Frame(song, selected.now(), practice.position, held, wrong.keySet, waiting))
-        val _ = dom.window.requestAnimationFrame(loop)
+        val waitingFor = practice.current.filter(c => after >= c.tick).fold(Set.empty[Int])(_.pitches -- practice.hits)
+        val lit = if (waiting) held else held ++ AutoPlay.sounding(autoNotes, after)
+        val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, wrong.keySet, waitingFor)
+        PracticeCanvas.draw(ctx, cssWidth, frameData)
+        val _ = dom.window.requestAnimationFrame(loopFrame)
       }
 
     div(
       midi.events --> Observer[NoteEvent](onNote),
-      onMountCallback(_ => { val _ = dom.window.requestAnimationFrame(loop) }),
-      onUnmountCallback(_ => running = false),
-      trackPicker(song, selected, restart),
+      onMountCallback(_ => { val _ = dom.window.requestAnimationFrame(loopFrame) }),
+      onUnmountCallback { _ =>
+        running = false
+        wake.dispose()
+      },
+      trackPicker(song, modes, () => restart(true)),
       div(
         marginTop := "12px",
         label(
           "Tempo: ",
-          input(
-            tpe := "range",
-            minAttr := "20",
-            maxAttr := "200",
-            value <-- bpm.signal.map(_.toString),
-            inContext { el =>
-              onInput --> { _ => el.ref.value.toIntOption.foreach(bpm.set) }
-            }
-          ),
+          slider(20, 200, bpm.signal, v => bpm.set(v)),
           " ",
           child.text <-- bpm.signal.map(b => s"$b bpm")
+        ),
+        label(
+          marginLeft := "16px",
+          "Zoom: ",
+          slider(PracticeCanvas.MinPxPerBeat, PracticeCanvas.MaxPxPerBeat, zoom.signal, v => zoom.set(v))
         ),
         button(
           tpe := "button",
           marginLeft := "16px",
           "Restart",
-          onClick --> { _ => restart() }
-        ),
-        span(
-          marginLeft := "16px",
-          role := "status",
-          child.text <-- progress.signal.map((done, total) => if (total > 0 && done >= total) "Finished" else s"Chord $done / $total")
+          onClick --> { _ => restart(true) }
         )
       ),
+      loopEditor(song, loop, bpm, applyLoop),
+      p(
+        role := "status",
+        child.text <-- position.signal.distinct,
+        span(marginLeft := "16px", child.text <-- pass.signal.map(n => s"Pass $n")),
+        span(
+          marginLeft := "16px",
+          child.text <-- progress.signal.map((done, total) => if (total == 0) "Nothing to practise" else s"Chord $done / $total")
+        ),
+        span(marginLeft := "16px", color := "#666", child.text <-- wake.awake.map(a => if (a) "Screen kept awake" else ""))
+      ),
+      strip.element,
       SoundControls(synth),
       MidiControls(midi, keyboardFallback = false),
       canvas
     )
   }
 
-  private def trackPicker(song: Song, selected: Var[Set[Int]], restart: () => Unit): HtmlElement =
+  private def slider(min: Int, max: Int, current: Signal[Int], set: Int => Unit): HtmlElement =
+    input(
+      tpe := "range",
+      minAttr := min.toString,
+      maxAttr := max.toString,
+      value <-- current.map(_.toString),
+      inContext { el =>
+        onInput --> { _ => el.ref.value.toIntOption.foreach(set) }
+      }
+    )
+
+  /** From and to as bar.beat, with the times they fall at; a form so that Enter applies them. */
+  private def loopEditor(song: Song, loop: Var[LoopRange], bpm: Var[Int], apply: LoopRange => Unit): HtmlElement = {
+    def field(text: Signal[String]): Input =
+      input(tpe := "text", size := 5, maxLength := 7, value <-- text)
+    val from = field(loop.signal.map(r => Bars.format(r.start, song)))
+    val to = field(loop.signal.map(r => Bars.format(r.end, song)))
+    def commit(): Unit =
+      (Bars.parse(from.ref.value, song), Bars.parse(to.ref.value, song)) match {
+        case (Some(a), Some(b)) =>
+          val r = LoopRange.clamp(math.min(a, b), math.max(a, b), song)
+          if (r != loop.now()) apply(r) else loop.set(r)
+        case _ => loop.set(loop.now()) // not a position: put the previous text back
+      }
+    def time(tick: LoopRange => Int): Signal[String] =
+      loop.signal.combineWith(bpm.signal).map((r, b) => Bars.formatTime(tick(r).toDouble, song, b))
+    form(
+      marginTop := "12px",
+      onSubmit.preventDefault --> { _ => commit() },
+      label("Loop from bar.beat "),
+      from.amend(onBlur --> { _ => commit() }),
+      span(color := "#666", " (", child.text <-- time(_.start), ")"),
+      label(marginLeft := "12px", "to "),
+      to.amend(onBlur --> { _ => commit() }),
+      span(color := "#666", " (", child.text <-- time(_.end), ")"),
+      button(
+        tpe := "button",
+        marginLeft := "12px",
+        "Full track",
+        onClick --> { _ => apply(LoopRange.full(song)) }
+      ),
+      // Two text fields only submit on Enter when the form has a submit button.
+      button(tpe := "submit", marginLeft := "12px", "Set"),
+      span(marginLeft := "12px", color := "#666", "or drag on the strip below")
+    )
+  }
+
+  private def trackPicker(song: Song, modes: Var[Map[Int, TrackMode]], restart: () => Unit): HtmlElement =
     div(
       song.tracks.map { t =>
         label(
-          marginRight := "16px",
-          input(
-            tpe := "checkbox",
-            checked <-- selected.signal.map(_.contains(t.index)),
-            inContext { el =>
-              onChange.mapToChecked --> { on =>
-                val next = if (on) selected.now() + t.index else selected.now() - t.index
-                // At least one track stays on, otherwise there is nothing to practise.
-                if (next.nonEmpty) { selected.set(next); restart() } else el.ref.checked = true
-              }
-            }
-          ),
+          marginRight := "20px",
           span(
             display.inlineBlock,
             width := "12px",
             height := "12px",
-            margin := "0 4px 0 6px",
+            marginRight := "6px",
             backgroundColor := PracticeCanvas.color(t.index)
           ),
-          s"${t.name} (${t.notes.size} notes)"
+          s"${t.name} (${t.notes.size} notes) ",
+          select(
+            inContext { el =>
+              onChange.mapToValue --> { v =>
+                el.ref.blur()
+                Try(TrackMode.valueOf(v)).foreach { m =>
+                  modes.update(_.updated(t.index, m))
+                  restart()
+                }
+              }
+            },
+            option(value := TrackMode.Practice.toString, "I play it"),
+            option(value := TrackMode.Auto.toString, "Plays itself"),
+            option(value := TrackMode.Hidden.toString, "Hidden"),
+            value <-- modes.signal.map(_(t.index).toString)
+          )
         )
       }
     )
