@@ -1,0 +1,62 @@
+package sightreading.shared
+
+/** Notes that start together: the learner has to play all of them to move on. */
+final case class Chord(tick: Int, pitches: Set[Int])
+
+enum PracticeOutcome {
+  case Hit // a needed note, the chord is not complete yet
+  case ChordDone
+  case Wrong
+  case Ignored // nothing to play yet, or the song is finished
+}
+
+/**
+ * Wait-mode practice: the position (in ticks) moves forward until it reaches the next chord, then stops there
+ * until every note of that chord has been played. A needed note played up to `earlyTicks` before its chord reaches
+ * the key line counts and lets the song carry on. Pure, so it is unit-tested; the frontend only feeds it time and notes.
+ */
+final case class Practice(chords: Vector[Chord], index: Int, position: Double, hits: Set[Int], earlyTicks: Double) {
+
+  def finished: Boolean = index >= chords.size
+
+  def current: Option[Chord] = chords.lift(index)
+
+  def advance(ticks: Double): Practice = {
+    val target = position + ticks
+    current match {
+      case Some(c) => copy(position = math.min(target, math.max(position, c.tick.toDouble)))
+      case None    => copy(position = target)
+    }
+  }
+
+  def press(pitch: Int): (Practice, PracticeOutcome) =
+    current match {
+      case None => (this, PracticeOutcome.Ignored)
+      case Some(c) if !c.pitches(pitch) => (this, PracticeOutcome.Wrong)
+      case Some(c) if position < c.tick - earlyTicks => (this, PracticeOutcome.Ignored)
+      case Some(c) =>
+        val now = hits + pitch
+        if (c.pitches.subsetOf(now)) (copy(index = index + 1, hits = Set.empty), PracticeOutcome.ChordDone)
+        else (copy(hits = now), PracticeOutcome.Hit)
+    }
+}
+
+object Practice {
+
+  /** Notes starting within a thirty-second of each other count as one chord (hands rarely line up exactly). */
+  def chords(notes: Seq[SongNote], ppq: Int): Vector[Chord] = {
+    val tolerance = math.max(ppq / 32, 1)
+    val sorted = notes.sortBy(_.start).toVector
+    val groups = sorted.foldLeft(Vector.empty[(Int, Set[Int])]) { (acc, n) =>
+      acc.lastOption match {
+        case Some((tick, ps)) if n.start - tick <= tolerance => acc.init :+ ((tick, ps + n.pitch))
+        case _                                              => acc :+ ((n.start, Set(n.pitch)))
+      }
+    }
+    groups.map((tick, ps) => Chord(tick, ps))
+  }
+
+  /** A fresh run that begins `leadTicks` before the first chord, so its notes fall in from above. */
+  def start(chords: Vector[Chord], ppq: Int, leadTicks: Double): Practice =
+    Practice(chords, 0, chords.headOption.fold(0.0)(_.tick - leadTicks), Set.empty, ppq / 2.0)
+}

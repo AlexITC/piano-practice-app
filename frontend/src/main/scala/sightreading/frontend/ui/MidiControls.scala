@@ -8,7 +8,7 @@ import sightreading.shared.MidiText
 object MidiControls {
 
   /** Status line, a "Try again" button after a denial, and a device picker for several devices. Connects on mount. The virtual keyboard works whatever happens here. */
-  def apply(midi: MidiInput): HtmlElement =
+  def apply(midi: MidiInput, keyboardFallback: Boolean = true): HtmlElement =
     div(
       marginTop := "12px",
       midi.bindings,
@@ -42,7 +42,7 @@ object MidiControls {
         color := "#666",
         role := "status",
         aria.live := "polite",
-        child.text <-- midi.status.combineWith(midi.devices, midi.selected).map(MidiText.message.tupled)
+        child.text <-- midi.status.combineWith(midi.devices, midi.selected).map((st, d, sel) => MidiText.message(st, d, sel, keyboardFallback))
       )
     )
 }

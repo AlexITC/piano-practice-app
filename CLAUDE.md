@@ -21,6 +21,7 @@ Piano sight-reading trainer: a browser app that generates endless random sheet m
 ## How the pieces connect
 
 - `sbt dist` (task `dist` in `frontend`, alias in the root) links with `fastLinkJS` and assembles `dist/`: `index.html` and `vexflow.js` from `frontend/src/main/static/`, plus `main.js` and `main.js.map`. All references are relative, so any static server works. `dist/` is git-ignored. This uses **fastLinkJS only**; production would need `fullLinkJS`.
+- `practice.html` loads the same `main.js` with `data-page="practice"` on `#app`; `Main` then mounts `ui.PracticeApp` (falling notes from a MIDI file, wait mode, MIDI piano only) instead of `ui.App`. Pure parts are `shared.MidiFile` (reader, ignores the file's tempo changes) and `shared.Practice` (wait-mode engine); `ui.PracticeCanvas` draws lane and 88 keys on one canvas.
 - There is no server, no JSON API and no database. Nothing crosses a wire; settings and records go in `localStorage`.
 - Both-hands behaviour depends on `InputMode`: MIDI can play both notes at once, the virtual keyboard must play them one after another.
 
