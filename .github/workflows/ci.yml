@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Toolchain versions match .sdkmanrc (JDK 25) and .nvmrc (Node, needed to run the Scala.js tests).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: sbt
+
+      - uses: sbt/setup-sbt@v1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install dependencies
+        run: sbt -no-colors update
+
+      # No linter plugin is configured, so lint means: compile main and test sources with warnings as errors.
+      - name: Lint (warnings as errors)
+        run: sbt -no-colors 'set ThisBuild / scalacOptions += "-Werror"' compile Test/compile
+
+      - name: Unit tests
+        run: sbt -no-colors test
+
+      - name: Build
+        run: sbt -no-colors compile dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: static-site
+          path: dist/
+          if-no-files-found: error

@@ -1,0 +1,10 @@
+# Serves the built static site (run `sbt dist` first) on http://localhost:8080.
+# localhost counts as a secure context, so Web MIDI works.
+services:
+  web:
+    image: nginx:1.28-alpine
+    container_name: sightreading-web
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./dist:/usr/share/nginx/html:ro
