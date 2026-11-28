@@ -11,9 +11,6 @@ object PracticeCanvas {
   val LaneHeight = 400
   val KeyboardHeight = 110
   val TotalHeight: Int = LaneHeight + KeyboardHeight
-  val DefaultPxPerBeat = 120
-  val MinPxPerBeat = 40
-  val MaxPxPerBeat = 300
   private val NoteGapPx = 2.0
 
   val TrackColors: Vector[String] = Vector("#2f80ed", "#f2994a", "#27ae60", "#bb6bd9", "#eb5757", "#56ccf2")
@@ -84,6 +81,9 @@ object PracticeCanvas {
     ctx.fillRect(0, y(f.loop.start.toDouble) - 1, width, 2)
     ctx.fillStyle = "#f2c94c"
     ctx.fillRect(0, y(f.loop.end.toDouble) - 1, width, 2)
+    // The columns of the black keys are a shade lighter, as the black keys themselves stand out on a keyboard.
+    ctx.fillStyle = "rgba(255,255,255,0.04)"
+    keys.filter(_.isBlack).foreach(k => ctx.fillRect(x(k, width), 0, w(k, width), LaneHeight))
     drawBeams(ctx, width, f)
     val glow = f.theme != EffectTheme.Plain
     f.song.tracks.filter(t => f.shown(t.index)).foreach { t =>
@@ -102,9 +102,16 @@ object PracticeCanvas {
             val height = math.max(bottom - top - NoteGapPx, 2.0)
             val left = x(k, width) + inset
             val noteWidth = w(k, width) - 2 * inset
-            // Neighbouring notes of one pitch alternate in tone, so a fast repeat reads as separate notes.
-            ctx.fillStyle = if (f.repeats.alternate(n)) mix(color(t.index), "#ffffff", 0.45) else color(t.index)
+            // Black-key notes are a darker tone with a light outline. Neighbouring notes of one pitch alternate
+            // in tone, so a fast repeat reads as separate notes.
+            val base = if (k.isBlack) mix(color(t.index), "#000000", 0.4) else color(t.index)
+            ctx.fillStyle = if (f.repeats.alternate(n)) mix(base, "#ffffff", 0.45) else base
             ctx.fillRect(left, bottom - NoteGapPx - height, noteWidth, height)
+            if (k.isBlack) {
+              ctx.strokeStyle = "rgba(255,255,255,0.85)"
+              ctx.lineWidth = 1
+              ctx.strokeRect(left + 0.5, bottom - NoteGapPx - height + 0.5, noteWidth - 1, height - 1)
+            }
             // The bright edge is where the key is struck.
             ctx.fillStyle = "rgba(255,255,255,0.85)"
             ctx.fillRect(left, bottom - NoteGapPx - math.min(2.0, height), noteWidth, math.min(2.0, height))

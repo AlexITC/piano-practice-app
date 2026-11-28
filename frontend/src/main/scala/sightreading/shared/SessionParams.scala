@@ -1,0 +1,63 @@
+package sightreading.shared
+
+/** Everything on the practice page the learner can set; this is what the URL carries. */
+final case class SessionState(bpm: Int, zoom: Int, loop: LoopRange, modes: Vector[TrackMode], theme: EffectTheme)
+
+/**
+ * The practice page's settings as query parameters: `bpm`, `zoom`, `from` and `to` (bar.beat), `tracks` (one of
+ * p, a, h per track for practise, plays itself, hidden) and `fx`. Only what differs from the defaults is written,
+ * and anything invalid in a link falls back to its default. Pure.
+ */
+object SessionParams {
+
+  val MinBpm = 20
+  val MaxBpm = 300
+  val MinZoom = 40
+  val MaxZoom = 300
+  val DefaultZoom = 120
+
+  val Keys: Vector[String] = Vector("bpm", "zoom", "from", "to", "tracks", "fx")
+
+  private val letters = Map[TrackMode, Char](TrackMode.Practice -> 'p', TrackMode.Auto -> 'a', TrackMode.Hidden -> 'h')
+  private val modeOf = letters.map(_.swap)
+
+  /** The first track is the learner's, the others play themselves. */
+  def defaults(song: Song, reducedMotion: Boolean): SessionState =
+    SessionState(
+      song.bpm,
+      DefaultZoom,
+      LoopRange.full(song),
+      song.tracks.map(t => if (t.index == 0) TrackMode.Practice else TrackMode.Auto),
+      EffectTheme.parse(None, reducedMotion)
+    )
+
+  def encode(state: SessionState, defaults: SessionState, song: Song): Vector[(String, String)] =
+    Vector(
+      Option.when(state.bpm != defaults.bpm)("bpm" -> state.bpm.toString),
+      Option.when(state.zoom != defaults.zoom)("zoom" -> state.zoom.toString)
+    ).flatten ++
+      (if (state.loop != defaults.loop) Vector("from" -> Bars.format(state.loop.start, song), "to" -> Bars.format(state.loop.end, song)) else Vector.empty) ++
+      Vector(
+        Option.when(state.modes != defaults.modes)("tracks" -> state.modes.map(letters).mkString),
+        Option.when(state.theme != defaults.theme)("fx" -> state.theme.toString)
+      ).flatten
+
+  def decode(query: Map[String, String], defaults: SessionState, song: Song): SessionState = {
+    def int(key: String, low: Int, high: Int): Option[Int] =
+      query.get(key).flatMap(_.toIntOption).filter(v => v >= low && v <= high)
+    val loop = for {
+      a <- query.get("from").flatMap(Bars.parse(_, song))
+      b <- query.get("to").flatMap(Bars.parse(_, song))
+    } yield LoopRange.clamp(math.min(a, b), math.max(a, b), song)
+    val modes = defaults.modes.zipWithIndex.map { (default, i) =>
+      query.get("tracks").flatMap(_.lift(i)).flatMap(modeOf.get).getOrElse(default)
+    }
+    SessionState(
+      int("bpm", MinBpm, MaxBpm).getOrElse(defaults.bpm),
+      int("zoom", MinZoom, MaxZoom).getOrElse(defaults.zoom),
+      loop.getOrElse(defaults.loop),
+      modes,
+      query.get("fx").flatMap(v => EffectTheme.values.find(_.toString == v)).getOrElse(defaults.theme)
+    )
+  }
+}
