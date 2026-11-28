@@ -58,5 +58,9 @@ object Practice {
 
   /** A fresh run that begins `leadTicks` before the first chord, so its notes fall in from above. */
   def start(chords: Vector[Chord], ppq: Int, leadTicks: Double): Practice =
-    Practice(chords, 0, chords.headOption.fold(0.0)(_.tick - leadTicks), Set.empty, ppq / 2.0)
+    startAt(chords, ppq, chords.headOption.fold(0.0)(_.tick - leadTicks))
+
+  /** A fresh run from an exact position, which may be well before the first chord. */
+  def startAt(chords: Vector[Chord], ppq: Int, position: Double): Practice =
+    Practice(chords, 0, position, Set.empty, ppq / 2.0)
 }

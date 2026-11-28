@@ -6,8 +6,20 @@ final case class SongNote(pitch: Int, start: Int, end: Int, track: Int)
 /** A hand or voice: one MIDI track, or one channel of a track that mixes several. */
 final case class SongTrack(index: Int, name: String, notes: Vector[SongNote])
 
-/** A parsed MIDI file: notes per track and a single representative tempo. The file's own tempo changes are ignored. */
-final case class Song(ppq: Int, tracks: Vector[SongTrack], bpm: Int)
+/**
+ * A parsed MIDI file: notes per track, a single representative tempo (the file's own tempo changes are ignored)
+ * and the first time signature. A beat is the note value of the signature's denominator, `beatTicks` long.
+ */
+final case class Song(ppq: Int, tracks: Vector[SongTrack], bpm: Int, beatsPerBar: Int, beatTicks: Int) {
+
+  def barTicks: Int = beatsPerBar * beatTicks
+
+  /** The end of the last note, rounded up to a whole bar. */
+  def lengthTicks: Int = {
+    val last = tracks.flatMap(_.notes).map(_.end).maxOption.getOrElse(0)
+    math.max(1, (last + barTicks - 1) / barTicks) * barTicks
+  }
+}
 
 /** Standard MIDI file reader (formats 0 and 1, ticks per quarter note). Pure, so it is tested on the JVM and Node. */
 object MidiFile {
@@ -20,6 +32,11 @@ object MidiFile {
   private val MaxBpm = 300
 
   private final class Malformed(msg: String) extends Exception(msg)
+
+  private final class Meta {
+    val tempos = Vector.newBuilder[(Int, Int)]
+    var signature: Option[(Int, Int)] = None // numerator, denominator
+  }
 
   private final case class Event(tick: Int, channel: Int, pitch: Int, on: Boolean)
 
@@ -46,14 +63,14 @@ object MidiFile {
     if ((division & 0x8000) != 0) throw new Malformed("SMPTE time division is not supported")
     if (division == 0) throw new Malformed("Invalid time division")
 
-    val tempos = Vector.newBuilder[(Int, Int)]
+    val meta = new Meta
     val raws = Vector.newBuilder[RawTrack]
     var pos = 8 + headerLength.toInt
     while (pos + 8 <= d.length) {
       val length = u32(pos + 4)
       if (length > d.length - pos - 8) throw new Malformed("The file ends unexpectedly")
       val isTrack = d.slice(pos, pos + 4).map(_.toChar).mkString == "MTrk"
-      if (isTrack) raws += readTrack(d, pos + 8, pos + 8 + length.toInt, tempos)
+      if (isTrack) raws += readTrack(d, pos + 8, pos + 8 + length.toInt, meta)
       pos += 8 + length.toInt
     }
 
@@ -63,10 +80,11 @@ object MidiFile {
     if (tracks.map(_.notes.size).sum > MaxNotes) throw new Malformed(s"Too many notes (limit $MaxNotes)")
     if (tracks.isEmpty) throw new Malformed("The file has no notes")
     val lastTick = tracks.flatMap(_.notes.map(_.end)).max
-    Song(division, tracks, averageBpm(tempos.result(), lastTick))
+    val (beatsPerBar, denominator) = meta.signature.getOrElse((4, 4))
+    Song(division, tracks, averageBpm(meta.tempos.result(), lastTick), beatsPerBar, math.max(division * 4 / denominator, 1))
   }
 
-  private def readTrack(d: Array[Byte], from: Int, until: Int, tempos: scala.collection.mutable.Builder[(Int, Int), ?]): RawTrack = {
+  private def readTrack(d: Array[Byte], from: Int, until: Int, meta: Meta): RawTrack = {
     var i = from
     def next(): Int = {
       if (i >= until) throw new Malformed("The file ends unexpectedly")
@@ -109,11 +127,18 @@ object MidiFile {
         val len = varLen()
         if (kind == 0x51 && len == 3) {
           val t = (next() << 16) | (next() << 8) | next()
-          if (t > 0) tempos += ((tick.toInt, t))
+          if (t > 0) meta.tempos += ((tick.toInt, t))
         } else if (kind == 0x03 && name.isEmpty) {
           val start = i
           skip(len)
           name = d.slice(start, start + len).map(b => (b & 0xff).toChar).filter(_ >= ' ').mkString.trim.take(MaxNameLength)
+        } else if (kind == 0x58 && len >= 2) {
+          val numerator = next()
+          val exponent = next()
+          skip(len - 2)
+          if (meta.signature.isEmpty && numerator >= 1 && numerator <= 32 && exponent <= 5) {
+            meta.signature = Some((numerator, 1 << exponent))
+          }
         } else skip(len)
       } else if (status == 0xf0 || status == 0xf7) skip(varLen())
       else {

@@ -1,0 +1,112 @@
+package sightreading.frontend.ui
+
+import com.raquo.laminar.api.L.*
+import org.scalajs.dom
+
+import sightreading.shared.{LoopRange, Song}
+
+/**
+ * The whole song in one strip: its notes, the loop region with two handles, and where the song is now.
+ * Dragging a handle moves that end of the loop; dragging on empty strip selects a new region.
+ */
+final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange => Unit) {
+
+  private val Height = 48
+  private val GrabPx = 8.0
+  private val MinDragPx = 4.0
+
+  private enum Drag {
+    case Start, End
+    case Fresh(anchorTick: Int, anchorX: Double)
+  }
+
+  private var drag = Option.empty[Drag]
+  private var draft = Option.empty[LoopRange]
+
+  private val lowest = song.tracks.flatMap(_.notes).map(_.pitch).minOption.getOrElse(0)
+  private val highest = math.max(song.tracks.flatMap(_.notes).map(_.pitch).maxOption.getOrElse(0), lowest + 1)
+
+  val element: HtmlElement = {
+    val c = canvasTag(
+      display.block,
+      width := "100%",
+      height := s"${Height}px",
+      styleProp("touch-action") := "none",
+      cursor := "ew-resize"
+    )
+    def localX(ev: dom.MouseEvent): Double = ev.clientX - c.ref.getBoundingClientRect().left
+    def tickAt(px: Double): Int = (px / math.max(c.ref.clientWidth, 1) * song.lengthTicks).round.toInt
+    def pxOf(tick: Int): Double = tick.toDouble / song.lengthTicks * c.ref.clientWidth
+    c.amend(
+      onPointerDown --> { ev =>
+        val px = localX(ev)
+        val r = loop()
+        drag = Some(
+          if (math.abs(px - pxOf(r.start)) <= GrabPx) Drag.Start
+          else if (math.abs(px - pxOf(r.end)) <= GrabPx) Drag.End
+          else Drag.Fresh(tickAt(px), px)
+        )
+        c.ref.setPointerCapture(ev.pointerId)
+      },
+      onPointerMove --> { ev =>
+        drag.foreach { d =>
+          val px = localX(ev)
+          val t = tickAt(px)
+          val r = loop()
+          d match {
+            case Drag.Start => draft = Some(LoopRange.clamp(math.min(t, r.end - song.beatTicks), r.end, song))
+            case Drag.End   => draft = Some(LoopRange.clamp(r.start, math.max(t, r.start + song.beatTicks), song))
+            case Drag.Fresh(anchor, anchorX) =>
+              if (math.abs(px - anchorX) >= MinDragPx) draft = Some(LoopRange.clamp(math.min(anchor, t), math.max(anchor, t), song))
+          }
+        }
+      },
+      onPointerUp --> { _ =>
+        draft.foreach(onSelect)
+        draft = None
+        drag = None
+      },
+      onPointerCancel --> { _ =>
+        draft = None
+        drag = None
+      }
+    )
+    c
+  }
+
+  def draw(position: Double, shown: Set[Int]): Unit = {
+    val c = element.ref.asInstanceOf[dom.HTMLCanvasElement]
+    val cssWidth = c.clientWidth.toDouble
+    val dpr = dom.window.devicePixelRatio
+    val pxW = math.round(cssWidth * dpr).toInt
+    val pxH = math.round(Height * dpr).toInt
+    if (c.width != pxW || c.height != pxH) {
+      c.width = pxW
+      c.height = pxH
+    }
+    val ctx = c.getContext("2d").asInstanceOf[dom.CanvasRenderingContext2D]
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    val len = song.lengthTicks.toDouble
+    def px(tick: Double): Double = tick / len * cssWidth
+    ctx.fillStyle = "#15171c"
+    ctx.fillRect(0, 0, cssWidth, Height)
+    ctx.fillStyle = "#2a2f3a"
+    (0 until song.lengthTicks by song.barTicks).foreach(t => ctx.fillRect(px(t.toDouble), 0, 1, Height))
+    song.tracks.filter(t => shown(t.index)).foreach { t =>
+      ctx.fillStyle = PracticeCanvas.color(t.index)
+      t.notes.foreach { n =>
+        val yy = (Height - 6) - (n.pitch - lowest).toDouble / (highest - lowest) * (Height - 10)
+        ctx.fillRect(px(n.start.toDouble), yy, math.max(px((n.end - n.start).toDouble), 1.5), 2)
+      }
+    }
+    val r = draft.getOrElse(loop())
+    ctx.fillStyle = "rgba(255,255,255,0.12)"
+    ctx.fillRect(px(r.start.toDouble), 0, px((r.end - r.start).toDouble), Height)
+    ctx.fillStyle = "#27ae60"
+    ctx.fillRect(px(r.start.toDouble) - 1, 0, 4, Height)
+    ctx.fillStyle = "#f2c94c"
+    ctx.fillRect(px(r.end.toDouble) - 3, 0, 4, Height)
+    ctx.fillStyle = "#eb5757"
+    ctx.fillRect(px(math.max(position, 0.0)) - 1, 0, 2, Height)
+  }
+}

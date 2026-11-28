@@ -3,12 +3,16 @@ package sightreading.frontend
 import com.raquo.laminar.api.L.*
 import org.scalajs.dom
 
-import sightreading.frontend.ui.{App, PracticeApp}
+import sightreading.frontend.ui.{App, GalleryApp, PracticeApp}
 
 object Main {
   def main(args: Array[String]): Unit = {
     val root = dom.document.getElementById("app")
-    val page = if (root.getAttribute("data-page") == "practice") PracticeApp() else App()
+    val page = root.getAttribute("data-page") match {
+      case "practice" => PracticeApp()
+      case "gallery"  => GalleryApp()
+      case _          => App()
+    }
     val _ = renderOnDomContentLoaded(root, page)
   }
 }
