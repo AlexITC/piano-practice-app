@@ -42,3 +42,4 @@ sbt dist && docker compose up -d     # serve dist/ on http://localhost:8080
 
 The only sbt project to address explicitly is `frontend`; the root aggregates it.
 - Loop start: `shared.LoopStart.WaitForKey` holds each run (first start, Restart, every wrap) at its beginning until any key is played; that key only starts the run and is not judged.
+- Deployment: `.github/workflows/pages.yml` publishes `dist/` to GitHub Pages on every push to main (repo Settings > Pages > Source must be "GitHub Actions"). The site lives under `/piano-practice-app/`, so pages and assets must keep relative URLs.
