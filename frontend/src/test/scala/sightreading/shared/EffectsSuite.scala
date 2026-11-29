@@ -44,7 +44,7 @@ class EffectsSuite extends munit.FunSuite {
     assertEquals(none.particles.size, 0)
     val flames = new ParticleSystem(new Random(1))
     flames.sustain(EffectTheme.Flames, 100, 400, 20, 0, 1.0)
-    assertEquals(flames.particles.size, 60)
+    assertEquals(flames.particles.size, 45)
     assert(flames.particles.forall(p => p.kind == ParticleKind.Flame && p.vy < 0))
   }
 
@@ -64,5 +64,44 @@ class EffectsSuite extends munit.FunSuite {
     val ps = new ParticleSystem(new Random(3))
     (0 until 100).foreach(_ => ps.strike(EffectTheme.Sparks, 100, 400, 20, 0))
     assertEquals(ps.particles.size, 600)
+  }
+
+  private def strikeOf(theme: EffectTheme, intensity: EffectIntensity = EffectIntensity.Medium): Vector[Particle] = {
+    val ps = new ParticleSystem(new Random(5))
+    ps.strike(theme, 100, 400, 20, 0, intensity)
+    ps.particles
+  }
+
+  test("each new theme has its own signature particles") {
+    assert(strikeOf(EffectTheme.Ripple).count(_.kind == ParticleKind.Ring) >= 3)
+    assert(strikeOf(EffectTheme.Lightning).exists(_.kind == ParticleKind.Bolt))
+    assert(strikeOf(EffectTheme.Confetti).count(_.kind == ParticleKind.Confetti) >= 10)
+    val fireworks = strikeOf(EffectTheme.Fireworks).filter(_.kind == ParticleKind.Spark)
+    assert(fireworks.size >= 20)
+    assert(fireworks.exists(_.vx > 100) && fireworks.exists(_.vx < -100)) // a burst in all directions, not a fountain
+  }
+
+  test("intensity scales how much a strike makes") {
+    def sparks(i: EffectIntensity) = strikeOf(EffectTheme.Sparks, i).count(_.kind == ParticleKind.Spark)
+    assert(sparks(EffectIntensity.Low) < sparks(EffectIntensity.Medium))
+    assert(sparks(EffectIntensity.Medium) < sparks(EffectIntensity.High))
+    assertEquals(EffectIntensity.parse(Some("nonsense")), EffectIntensity.Medium)
+  }
+
+  test("a flame never rises far above the key, so it cannot bury the notes coming down") {
+    val ps = new ParticleSystem(new Random(7))
+    ps.sustain(EffectTheme.Flames, 100, 400, 20, 0, 5.0, EffectIntensity.High)
+    assert(ps.particles.forall(p => p.vy * p.life >= -100), "a flame rises more than 100 px")
+  }
+
+  test("a delayed particle waits, then appears") {
+    val ps = new ParticleSystem(new Random(1))
+    ps.strike(EffectTheme.Ripple, 100, 400, 20, 0)
+    val delayed = ps.particles.filter(_.kind == ParticleKind.Ring).find(!_.visible).get
+    ps.step(0.05)
+    assert(!ps.particles.filter(_.kind == ParticleKind.Ring).forall(_.visible))
+    ps.step(0.3)
+    assert(ps.particles.filter(_.kind == ParticleKind.Ring).exists(_.visible))
+    assertEquals(delayed.y, 400.0)
   }
 }
