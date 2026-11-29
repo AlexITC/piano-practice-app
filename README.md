@@ -6,7 +6,7 @@ Browser tools for practising piano, played on a real piano over MIDI. Three page
 - **Practice a MIDI file** (`practice.html`): a Synthesia-style view with an 88-key keyboard and falling notes that wait for you.
 - **Song library** (`gallery.html`): a folder of your MIDI files shown as cards with covers; each opens in the practice page.
 
-The app is frontend-only: a static site built from one Scala.js module. There is no server and no database; settings live in the browser (`localStorage`) or in the page URL. The pages load [PostHog](https://posthog.com) web analytics (EU cloud, `frontend/src/main/static/analytics.js`), which records page views including the page address, so a song name or settings in a link are sent with it.
+The app is frontend-only: a static site built from one Scala.js module. There is no server and no database; settings live in the browser (`localStorage`) or in the page URL. The pages load [PostHog](https://posthog.com) web analytics (EU cloud, `frontend/src/main/static/analytics.js`), which records page views. A `before_send` hook removes the query string and fragment from every URL first, so a song name or the settings in a link are not sent.
 
 Live site: <https://alexitc.github.io/piano-practice-app/>
 
