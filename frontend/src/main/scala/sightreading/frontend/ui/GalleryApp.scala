@@ -8,7 +8,7 @@ import com.raquo.laminar.api.L.*
 import org.scalajs.dom
 
 import sightreading.frontend.library.Library
-import sightreading.shared.{LibraryItem, LibraryScan}
+import sightreading.shared.{DefaultCover, LibraryItem, LibraryScan}
 
 /** The songs folder as a gallery: each `Name.mid` is a card titled Name, with `Name.jpg` (or png, webp) as its cover. */
 object GalleryApp {
@@ -106,17 +106,21 @@ object GalleryApp {
     )
   }
 
-  private def card(item: LibraryItem, covers: Signal[Map[String, String]]): HtmlElement =
+  private def card(item: LibraryItem, covers: Signal[Map[String, String]]): HtmlElement = {
+    // A cover that is missing, unreadable or not a valid image gives way to the default one.
+    val broken = Var(false)
+    val defaultCover = DefaultCover.dataUri(item.title)
     a(
       cls := "card",
       href := s"practice.html?song=${js.URIUtils.encodeURIComponent(item.midi)}",
       div(
         cls := "cover",
-        child <-- covers.map(m => item.cover.flatMap(m.get)).map {
-          case Some(url) => img(src := url, alt := "")
-          case None      => span(cls := "placeholder", "♪")
+        child <-- covers.map(m => item.cover.flatMap(m.get)).combineWith(broken.signal).map {
+          case (Some(url), false) => img(src := url, alt := "", onError --> { _ => broken.set(true) })
+          case _                  => img(src := defaultCover, alt := "")
         }
       ),
       div(cls := "title", item.title)
     )
+  }
 }
