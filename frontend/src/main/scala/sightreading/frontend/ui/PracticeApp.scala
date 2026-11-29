@@ -44,6 +44,16 @@ object PracticeApp {
         case Failure(_) => error.set(Some("Couldn't read that file"))
       }
 
+    // A file picked or dropped goes through the same size check.
+    def receive(file: dom.File): Unit =
+      if (file.size > MidiFile.MaxBytes) error.set(Some(s"File is too large (limit ${MidiFile.MaxBytes / 1000} KB)"))
+      else accept(file)
+
+    // Dropping is only for choosing the first file: not with a library song, and not once a song is loaded. Whatever
+    // is dropped anywhere on the page is kept from opening in the browser, which would leave the app.
+    val dragging = Var(false)
+    def canDrop: Boolean = songName.isEmpty && song.now().isEmpty
+
     def openFromLibrary(h: Library.Handle, name: String): Unit =
       Library.readFile(h, name).onComplete {
         case Success(file) => accept(file)
@@ -63,6 +73,12 @@ object PracticeApp {
 
     div(
       cls := "layout",
+      windowEvents(_.onDragOver.preventDefault) --> { _ => if (canDrop) dragging.set(true) },
+      windowEvents(_.onDragLeave) --> { ev => if (ev.relatedTarget == null) dragging.set(false) },
+      windowEvents(_.onDrop.preventDefault) --> { ev =>
+        dragging.set(false)
+        if (canDrop) Option(ev.dataTransfer).flatMap(dt => Option(dt.files.item(0))).foreach(receive)
+      },
       onMountCallback { _ =>
         // The song's name sits in the page's navigation line, where the page title would take a line of its own.
         songName.foreach(n => Option(dom.document.getElementById("page-title")).foreach(_.textContent = LibraryScan.title(n)))
@@ -87,7 +103,7 @@ object PracticeApp {
               }
             )
           )
-        case (None, None) => if (songName.isDefined) p("Loading...") else picker(accept, error)
+        case (None, None) => if (songName.isDefined) p("Loading...") else picker(receive, dragging.signal)
       },
       child.maybe <-- error.signal.map(_.map(m => p(role := "alert", color := "#d93025", m)))
     )
@@ -96,19 +112,18 @@ object PracticeApp {
   private def readBytes(blob: dom.Blob): Future[Array[Byte]] =
     blob.arrayBuffer().toFuture.map(buf => new Int8Array(buf).toArray)
 
-  private def picker(onFile: dom.Blob => Unit, error: Var[Option[String]]): HtmlElement =
+  private def picker(onFile: dom.File => Unit, dragging: Signal[Boolean]): HtmlElement =
     div(
-      p("Choose a MIDI file from your computer."),
+      padding := "32px",
+      borderRadius := "8px",
+      border <-- dragging.map(d => if (d) "2px dashed #2f80ed" else "2px dashed #bbb"),
+      backgroundColor <-- dragging.map(d => if (d) "#eaf2ff" else "transparent"),
+      p(marginTop := "0", "Drop a MIDI file here, or choose one from your computer."),
       input(
         tpe := "file",
         accept := ".mid,.midi,audio/midi",
         inContext { el =>
-          onChange --> { _ =>
-            Option(el.ref.files.item(0)).foreach { file =>
-              if (file.size > MidiFile.MaxBytes) error.set(Some(s"File is too large (limit ${MidiFile.MaxBytes / 1000} KB)"))
-              else onFile(file)
-            }
-          }
+          onChange --> { _ => Option(el.ref.files.item(0)).foreach(onFile) }
         }
       )
     )
