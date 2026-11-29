@@ -7,7 +7,7 @@ import sightreading.shared.{LoopRange, Song}
 
 /**
  * The whole song in one strip: its notes, the loop region with two handles, and where the song is now.
- * Dragging a handle moves that end of the loop; dragging inside a loop that is not the whole song slides it,
+ * Dragging snaps to whole bars (hold Shift for beats). Dragging a handle moves that end of the loop; dragging inside a loop that is not the whole song slides it,
  * keeping its length; dragging elsewhere selects a new region; a plain click moves the song position there.
  */
 final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange => Unit, onSeek: Int => Unit) {
@@ -15,6 +15,7 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
   private val Height = 48
   private val GrabPx = 8.0
   private val MinDragPx = 4.0
+  private val LabelPx = 28.0
 
   private enum Drag {
     case Start, End
@@ -56,11 +57,13 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
           val px = localX(ev)
           val t = tickAt(px)
           val r = loop()
+          val edge = if (ev.shiftKey) t else LoopRange.nearestBar(t, song)
           d match {
-            case Drag.Start => draft = Some(LoopRange.clamp(math.min(t, r.end - song.beatTicks), r.end, song))
-            case Drag.End   => draft = Some(LoopRange.clamp(r.start, math.max(t, r.start + song.beatTicks), song))
+            case Drag.Start => draft = Some(LoopRange.clamp(math.min(edge, r.end - song.beatTicks), r.end, song))
+            case Drag.End   => draft = Some(LoopRange.clamp(r.start, math.max(edge, r.start + song.beatTicks), song))
             case Drag.Fresh(anchor, anchorX) =>
-              if (math.abs(px - anchorX) >= MinDragPx) draft = Some(LoopRange.clamp(math.min(anchor, t), math.max(anchor, t), song))
+              if (math.abs(px - anchorX) >= MinDragPx)
+                draft = Some(if (ev.shiftKey) LoopRange.clamp(math.min(anchor, t), math.max(anchor, t), song) else LoopRange.wholeBars(anchor, t, song))
             case Drag.Slide(anchor, anchorX, from) =>
               if (math.abs(px - anchorX) >= MinDragPx) draft = Some(LoopRange.shifted(from, t - anchor, song))
           }
@@ -110,6 +113,12 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
         ctx.fillRect(px(n.start.toDouble), yy, math.max(px((n.end - n.start).toDouble), 1.5), 2)
       }
     }
+    // Bar numbers, as sparse as the width needs so they never touch.
+    val bars = (song.lengthTicks + song.barTicks - 1) / song.barTicks
+    val every = Iterator.iterate(1)(_ * 2).find(n => px((n * song.barTicks).toDouble) >= LabelPx).getOrElse(1)
+    ctx.fillStyle = "#8a93a6"
+    ctx.font = "10px sans-serif"
+    (0 until bars by every).foreach(b => ctx.fillText((b + 1).toString, px((b * song.barTicks).toDouble) + 2, 10))
     val r = draft.getOrElse(loop())
     ctx.fillStyle = "rgba(255,255,255,0.12)"
     ctx.fillRect(px(r.start.toDouble), 0, px((r.end - r.start).toDouble), Height)

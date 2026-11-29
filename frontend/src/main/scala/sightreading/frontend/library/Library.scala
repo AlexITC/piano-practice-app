@@ -19,6 +19,7 @@ object Library {
   val MaxCoverBytes: Double = 5_000_000
   private val MaxEntries = 5000
   private val Read = js.Dynamic.literal(mode = "read")
+  private val Write = js.Dynamic.literal(mode = "readwrite")
 
   private def window: js.Dynamic = dom.window.asInstanceOf[js.Dynamic]
 
@@ -34,6 +35,21 @@ object Library {
   /** Asks again for read access to a remembered folder; must be called from a click. */
   def requestAccess(h: Handle): Future[Boolean] =
     h.requestPermission(Read).asInstanceOf[js.Promise[String]].toFuture.map(_ == "granted")
+
+  def canWrite(h: Handle): Future[Boolean] =
+    h.queryPermission(Write).asInstanceOf[js.Promise[String]].toFuture.map(_ == "granted")
+
+  /** Asks for permission to save files in the folder; must be called from a click. */
+  def requestWrite(h: Handle): Future[Boolean] =
+    h.requestPermission(Write).asInstanceOf[js.Promise[String]].toFuture.map(_ == "granted")
+
+  /** Creates or replaces a small text file in the folder (needs write permission). */
+  def writeText(h: Handle, name: String, text: String): Future[Unit] =
+    h.getFileHandle(name, js.Dynamic.literal(create = true)).asInstanceOf[js.Promise[js.Dynamic]].toFuture.flatMap { fh =>
+      fh.createWritable().asInstanceOf[js.Promise[js.Dynamic]].toFuture.flatMap { w =>
+        w.write(text).asInstanceOf[js.Promise[Unit]].toFuture.flatMap(_ => w.close().asInstanceOf[js.Promise[Unit]].toFuture)
+      }
+    }
 
   /** The names of the files directly inside the folder. */
   def listFiles(h: Handle): Future[Vector[String]] = {

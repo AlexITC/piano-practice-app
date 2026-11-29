@@ -11,10 +11,11 @@ import com.raquo.laminar.nodes.ReactiveHtmlElement
 import org.scalajs.dom
 
 import sightreading.frontend.audio.Synth
+import sightreading.frontend.library.SongStore
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, InputMode, LibraryScan, LoopRange, LoopStart, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, SessionParams, SessionState, Song, SongNote, TrackMode}
+import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, InputMode, LibraryScan, LoopRange, LoopStart, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, TrackMode}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -26,6 +27,9 @@ object PracticeApp {
   def apply(): HtmlElement = {
     val songName = Option(new dom.URLSearchParams(dom.window.location.search).get("song")).filter(LibraryScan.isSafeName)
     val song = Var(Option.empty[Song])
+    // What was saved for the song that is open, and where new settings go.
+    var store = Option.empty[SongStore]
+    var saved = Map.empty[String, String]
     val error = Var(Option.empty[String])
     val needAccess = Var(Option.empty[Library.Handle])
     val midi = new MidiInput
@@ -34,12 +38,24 @@ object PracticeApp {
       dom.window.addEventListener(name, (_: dom.Event) => synth.start(), true)
     }
 
-    def accept(blob: dom.Blob): Unit =
-      readBytes(blob).onComplete {
-        case Success(bytes) =>
-          MidiFile.parse(bytes) match {
-            case Right(s) => error.set(None); song.set(Some(s))
-            case Left(e)  => error.set(Some(e))
+    // The song opens once its saved settings are in: the library folder's file for a library song, else the browser's copy.
+    def accept(blob: dom.Blob, name: String, folder: Option[Library.Handle]): Unit =
+      blob.arrayBuffer().toFuture.onComplete {
+        case Success(buffer) =>
+          MidiFile.parse(new Int8Array(buffer).toArray) match {
+            case Right(s) =>
+              SongStore
+                .hashOf(buffer)
+                .flatMap(hash => SongStore.load(hash, s"$name-${blob.size.toLong}", folder.map(_ -> name)))
+                .onComplete { loaded =>
+                  loaded.foreach { (st, settings) =>
+                    store = Some(st)
+                    saved = settings
+                  }
+                  error.set(None)
+                  song.set(Some(s))
+                }
+            case Left(e) => error.set(Some(e))
           }
         case Failure(_) => error.set(Some("Couldn't read that file"))
       }
@@ -47,7 +63,7 @@ object PracticeApp {
     // A file picked or dropped goes through the same size check.
     def receive(file: dom.File): Unit =
       if (file.size > MidiFile.MaxBytes) error.set(Some(s"File is too large (limit ${MidiFile.MaxBytes / 1000} KB)"))
-      else accept(file)
+      else accept(file, file.name, None)
 
     // Dropping is only for choosing the first file: not with a library song, and not once a song is loaded. Whatever
     // is dropped anywhere on the page is kept from opening in the browser, which would leave the app.
@@ -56,7 +72,7 @@ object PracticeApp {
 
     def openFromLibrary(h: Library.Handle, name: String): Unit =
       Library.readFile(h, name).onComplete {
-        case Success(file) => accept(file)
+        case Success(file) => accept(file, name, Some(h))
         case Failure(_)    => error.set(Some(s"Couldn't read $name from the library folder"))
       }
 
@@ -86,7 +102,7 @@ object PracticeApp {
       },
       h1(cls := "sr-only", songName.fold("Practice from a MIDI file")(n => s"Practice: ${LibraryScan.title(n)}")),
       child <-- song.signal.combineWith(needAccess.signal).map {
-        case (Some(s), _) => session(s, songName, midi, synth)
+        case (Some(s), _) => session(s, songName, midi, synth, saved, store)
         case (None, Some(h)) =>
           div(
             p("The browser needs your permission to read the library folder again."),
@@ -109,9 +125,6 @@ object PracticeApp {
     )
   }
 
-  private def readBytes(blob: dom.Blob): Future[Array[Byte]] =
-    blob.arrayBuffer().toFuture.map(buf => new Int8Array(buf).toArray)
-
   private def picker(onFile: dom.File => Unit, dragging: Signal[Boolean]): HtmlElement =
     div(
       padding := "32px",
@@ -128,16 +141,14 @@ object PracticeApp {
       )
     )
 
-  private def session(song: Song, songName: Option[String], midi: MidiInput, synth: Synth): HtmlElement = {
+  private def session(song: Song, songName: Option[String], midi: MidiInput, synth: Synth, saved: Map[String, String], store: Option[SongStore]): HtmlElement = {
     val reducedMotion = dom.window.matchMedia("(prefers-reduced-motion: reduce)").matches
     val defaults = SessionParams.defaults(song, reducedMotion)
     // A link can carry the settings; whatever is missing or invalid in it is the default.
     val linked = new dom.URLSearchParams(dom.window.location.search)
-    val initial = SessionParams.decode(
-      SessionParams.Keys.flatMap(k => Option(linked.get(k)).map(v => k -> v.take(40))).toMap,
-      defaults,
-      song
-    )
+    // A link with any setting reproduces exactly that; a bare address opens with what was saved for the song.
+    val fromLink = SessionParams.Keys.flatMap(k => Option(linked.get(k)).map(v => k -> v.take(40))).toMap
+    val initial = SessionParams.decode(if (fromLink.nonEmpty) fromLink else saved, defaults, song)
     val modes = Var(initial.modes.zipWithIndex.map((m, i) => i -> m).toMap)
     val loop = Var(initial.loop)
     val bpm = Var(initial.bpm)
@@ -278,6 +289,10 @@ object PracticeApp {
       Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal).map { (b, z, l, m, t, i, s, e) =>
         SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e)
       }
+
+    def snapshot(): SessionState =
+      SessionState(bpm.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now())
+    def savedText(s: SessionState): String = SavedSettings.render(SessionParams.encode(s, defaults, song))
 
     // The address bar follows the settings (without adding history entries), so a link reproduces them.
     def writeUrl(s: SessionState): Unit = {
@@ -437,6 +452,7 @@ object PracticeApp {
     div(
       midi.events --> Observer[NoteEvent](onNote),
       state.changes.debounce(300) --> Observer[SessionState](writeUrl),
+      state.changes.debounce(500) --> Observer[SessionState](s => store.foreach(_.save(savedText(s)))),
       onMountCallback { _ =>
         dom.window.addEventListener("keydown", onKey)
         val _ = dom.window.requestAnimationFrame(loopFrame)
@@ -529,7 +545,15 @@ object PracticeApp {
           tpe := "button",
           "Reset to defaults",
           onClick --> { _ => resetToDefaults() }
-        )
+        ),
+        store.filter(_.folderOffered).toList.map { st =>
+          button(
+            tpe := "button",
+            child.text <-- st.folderWritable.signal.map(w => if (w) "Settings saved in the folder" else "Save settings in the folder"),
+            disabled <-- st.folderWritable.signal,
+            onClick --> { _ => st.enableFolder(savedText(snapshot())) }
+          )
+        }
       ),
       loopEditor(song, loop, bpm, applyLoop, stepLoop),
       p(
@@ -611,6 +635,13 @@ object PracticeApp {
   }
 
   /** From and to as bar.beat, with the times they fall at; a form so that Enter applies them. */
+  /** A pair of buttons that move one end of the loop by a bar. */
+  private def nudge(end: String, by: Int => Unit): Modifier[HtmlElement] =
+    Seq(
+      button(tpe := "button", marginLeft := "4px", title := s"Move the loop $end one bar earlier", "-1 bar", onClick --> { _ => by(-1) }),
+      button(tpe := "button", marginLeft := "2px", title := s"Move the loop $end one bar later", "+1 bar", onClick --> { _ => by(1) })
+    )
+
   private def loopEditor(song: Song, loop: Var[LoopRange], bpm: Var[Int], apply: LoopRange => Unit, step: Int => Unit): HtmlElement = {
     def field(text: Signal[String]): Input =
       input(tpe := "text", size := 5, maxLength := 7, value <-- text)
@@ -630,9 +661,11 @@ object PracticeApp {
       onSubmit.preventDefault --> { _ => commit() },
       label("Loop from bar.beat "),
       from.amend(onBlur --> { _ => commit() }),
+      nudge("start", bars => apply(LoopRange.nudgeStart(loop.now(), bars, song))),
       span(color := "#666", " (", child.text <-- time(_.start), ")"),
       label(marginLeft := "12px", "to "),
       to.amend(onBlur --> { _ => commit() }),
+      nudge("end", bars => apply(LoopRange.nudgeEnd(loop.now(), bars, song))),
       span(color := "#666", " (", child.text <-- time(_.end), ")"),
       button(
         tpe := "button",
@@ -644,7 +677,7 @@ object PracticeApp {
       button(tpe := "button", marginLeft := "4px", "Next ▶", onClick --> { _ => step(1) }),
       // Two text fields only submit on Enter when the form has a submit button.
       button(tpe := "submit", marginLeft := "12px", "Set"),
-      span(marginLeft := "12px", color := "#666", "or drag on the strip below")
+      span(marginLeft := "12px", color := "#666", "or drag on the strip below (Shift: by beat)")
     )
   }
 

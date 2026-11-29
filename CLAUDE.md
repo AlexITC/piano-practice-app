@@ -41,6 +41,8 @@ sbt dist && docker compose up -d     # serve dist/ on http://localhost:8080
 ```
 
 The only sbt project to address explicitly is `frontend`; the root aggregates it.
+- Saved settings: `shared.SavedSettings` + `frontend.library.SongStore`. The practice settings (same text as the URL) are kept per song in localStorage keyed by the SHA-256 of the MIDI bytes (name+size without `crypto.subtle`), newest 100 songs. A library song also gets `<title>.settings.json` in the folder once write access is granted (a button asks, it needs a click); a hash mismatch ignores that file. A link with any setting wins over saved ones. Reset to defaults saves an empty entry.
+- Loop drags on the strip snap to whole bars (Shift: beats), the strip shows bar numbers, and each loop end has -1/+1 bar buttons (`LoopRange.wholeBars`, `nearestBar`, `nudgeStart`, `nudgeEnd`).
 - `shared.ControlKeys`: A0+B0+C1 held together restart the loop from the piano; they are never judged or sounded, and the gesture is off when the song uses those pitches.
 - Loop start: `shared.LoopStart.WaitForKey` holds each run (first start, Restart, every wrap) at its beginning until any key is played; that key only starts the run and is not judged.
 - Deployment: `.github/workflows/pages.yml` publishes `dist/` to GitHub Pages on every push to main (repo Settings > Pages > Source must be "GitHub Actions"). The site lives under `/piano-practice-app/`, so pages and assets must keep relative URLs.

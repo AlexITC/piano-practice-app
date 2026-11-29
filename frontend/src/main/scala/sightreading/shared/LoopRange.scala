@@ -22,4 +22,28 @@ object LoopRange {
     val start = math.min(math.max(r.start + by, 0), math.max(song.lengthTicks - length, 0))
     clamp(start, start + length, song)
   }
+
+  /** The nearest bar line to a tick (the end of the song counts as one when it is closer). */
+  def nearestBar(tick: Int, song: Song): Int = {
+    val bar = song.barTicks
+    val line = (tick + bar / 2) / bar * bar
+    if (math.abs(tick - song.lengthTicks) < math.abs(tick - line)) song.lengthTicks else line
+  }
+
+  /** The whole bars between two ticks, in either order: the first bar down to the last bar up. */
+  def wholeBars(a: Int, b: Int, song: Song): LoopRange = {
+    val bar = song.barTicks
+    val low = math.min(a, b)
+    val start = low / bar * bar
+    val end = (math.max(a, b) + bar - 1) / bar * bar
+    clamp(start, math.max(end, start + bar), song)
+  }
+
+  /** The start moved by whole bars, never past the end. */
+  def nudgeStart(r: LoopRange, bars: Int, song: Song): LoopRange =
+    clamp(math.min(r.start + bars * song.barTicks, r.end - song.beatTicks), r.end, song)
+
+  /** The end moved by whole bars, never before the start. */
+  def nudgeEnd(r: LoopRange, bars: Int, song: Song): LoopRange =
+    clamp(r.start, math.max(r.end + bars * song.barTicks, r.start + song.beatTicks), song)
 }

@@ -107,3 +107,60 @@ class DefaultCoverSuite extends munit.FunSuite {
     assert(Set("a", "b", "c", "d", "e", "f", "g").map(DefaultCover.svg).size > 1)
   }
 }
+
+class BarSnapSuite extends munit.FunSuite {
+  // 4/4 at 480 ppq: a bar is 1920 ticks, a beat 480; 10 bars long.
+  private val song = Song(480, Vector(SongTrack(0, "t", Vector(SongNote(60, 0, 19200, 0)))), 120, 4, 480)
+
+  test("a drag selects whole bars, in either direction") {
+    assertEquals(LoopRange.wholeBars(2500, 5000, song), LoopRange(1920, 5760))
+    assertEquals(LoopRange.wholeBars(5000, 2500, song), LoopRange(1920, 5760))
+    assertEquals(LoopRange.wholeBars(2500, 2600, song), LoopRange(1920, 3840))
+  }
+
+  test("a handle snaps to the nearest bar line, and to the end of the song near it") {
+    assertEquals(LoopRange.nearestBar(2800, song), 1920)
+    assertEquals(LoopRange.nearestBar(3000, song), 3840)
+    assertEquals(LoopRange.nearestBar(19100, song), 19200)
+  }
+
+  test("nudging moves one end by bars and keeps a beat between them") {
+    val r = LoopRange(1920, 5760)
+    assertEquals(LoopRange.nudgeStart(r, -1, song), LoopRange(0, 5760))
+    assertEquals(LoopRange.nudgeStart(r, 1, song), LoopRange(3840, 5760))
+    assertEquals(LoopRange.nudgeStart(r, 5, song), LoopRange(5280, 5760))
+    assertEquals(LoopRange.nudgeEnd(r, 1, song), LoopRange(1920, 7680))
+    assertEquals(LoopRange.nudgeEnd(r, -5, song), LoopRange(1920, 2400))
+    assertEquals(LoopRange.nudgeEnd(r, 50, song), LoopRange(1920, 19200))
+  }
+}
+
+class SavedSettingsSuite extends munit.FunSuite {
+  test("a settings file applies to the same content only, and trusts the name without a hash") {
+    assert(SavedSettings.applies(Some("a"), Some("a")))
+    assert(!SavedSettings.applies(Some("a"), Some("b")))
+    assert(SavedSettings.applies(None, Some("b")))
+    assert(SavedSettings.applies(Some("a"), None))
+  }
+
+  test("saved text round-trips and drops anything that is not a setting") {
+    val text = SavedSettings.render(Vector("bpm" -> "90", "from" -> "5.1", "to" -> "9.1"))
+    assertEquals(text, "bpm=90&from=5.1&to=9.1")
+    assertEquals(SavedSettings.parse(text), Map("bpm" -> "90", "from" -> "5.1", "to" -> "9.1"))
+    assertEquals(SavedSettings.parse("evil=1&bpm=70&junk&easy=1"), Map("bpm" -> "70", "easy" -> "1"))
+    assertEquals(SavedSettings.parse(""), Map.empty[String, String])
+  }
+
+  test("the browser remembers the latest songs only") {
+    val (index, dropped) = SavedSettings.touch(Vector("a", "b", "c"), "c", 3)
+    assertEquals(index, Vector("c", "a", "b"))
+    assertEquals(dropped, Vector.empty[String])
+    val (index2, dropped2) = SavedSettings.touch(Vector("a", "b", "c"), "d", 3)
+    assertEquals(index2, Vector("d", "a", "b"))
+    assertEquals(dropped2, Vector("c"))
+  }
+
+  test("the settings file name follows the song") {
+    assertEquals(LibraryScan.settingsName("Moonlight Sonata.mid"), "Moonlight Sonata.settings.json")
+  }
+}
