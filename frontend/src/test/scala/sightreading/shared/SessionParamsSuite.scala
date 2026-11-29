@@ -8,7 +8,7 @@ class SessionParamsSuite extends munit.FunSuite {
   private val defaults = SessionParams.defaults(song, reducedMotion = false)
 
   test("defaults: first track practised, others play themselves, whole song") {
-    assertEquals(defaults, SessionState(80, 120, LoopRange(0, 3840), Vector(TrackMode.Practice, TrackMode.Auto), EffectTheme.Neon, EffectIntensity.Medium, LoopStart.Auto))
+    assertEquals(defaults, SessionState(80, 120, LoopRange(0, 3840), Vector(TrackMode.Practice, TrackMode.Auto), EffectTheme.Neon, EffectIntensity.Medium, LoopStart.Auto, easy = false))
     assertEquals(SessionParams.defaults(song, reducedMotion = true).theme, EffectTheme.Plain)
   }
 
@@ -23,15 +23,16 @@ class SessionParamsSuite extends munit.FunSuite {
       modes = Vector(TrackMode.Auto, TrackMode.Hidden),
       theme = EffectTheme.Flames,
       intensity = EffectIntensity.High,
-      loopStart = LoopStart.WaitForKey
+      loopStart = LoopStart.WaitForKey,
+      easy = true
     )
     val pairs = SessionParams.encode(changed, defaults, song)
-    assertEquals(pairs, Vector("bpm" -> "95", "from" -> "2.1", "to" -> "2.4", "tracks" -> "ah", "fx" -> "Flames", "level" -> "High", "start" -> "wait"))
+    assertEquals(pairs, Vector("bpm" -> "95", "from" -> "2.1", "to" -> "2.4", "tracks" -> "ah", "fx" -> "Flames", "level" -> "High", "start" -> "wait", "easy" -> "1"))
     assertEquals(SessionParams.decode(pairs.toMap, defaults, song), changed)
   }
 
   test("invalid or missing values fall back to the defaults") {
-    val q = Map("bpm" -> "9999", "zoom" -> "abc", "from" -> "2.9", "to" -> "3", "tracks" -> "x", "fx" -> "Lasers", "level" -> "Max", "start" -> "now")
+    val q = Map("bpm" -> "9999", "zoom" -> "abc", "from" -> "2.9", "to" -> "3", "tracks" -> "x", "fx" -> "Lasers", "level" -> "Max", "start" -> "now", "easy" -> "yes")
     assertEquals(SessionParams.decode(q, defaults, song), defaults)
     assertEquals(SessionParams.decode(Map.empty, defaults, song), defaults)
   }

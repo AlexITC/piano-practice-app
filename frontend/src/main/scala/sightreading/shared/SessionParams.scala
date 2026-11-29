@@ -13,12 +13,13 @@ final case class SessionState(
     modes: Vector[TrackMode],
     theme: EffectTheme,
     intensity: EffectIntensity,
-    loopStart: LoopStart
+    loopStart: LoopStart,
+    easy: Boolean
 )
 
 /**
  * The practice page's settings as query parameters: `bpm`, `zoom`, `from` and `to` (bar.beat), `tracks` (one of
- * p, a, h per track for practise, plays itself, hidden), `fx`, `level` (effect intensity) and `start` (`wait`). Only what differs from the defaults is written,
+ * p, a, h per track for practise, plays itself, hidden), `fx`, `level` (effect intensity), `start` (`wait`) and `easy` (`1`). Only what differs from the defaults is written,
  * and anything invalid in a link falls back to its default. Pure.
  */
 object SessionParams {
@@ -29,7 +30,7 @@ object SessionParams {
   val MaxZoom = 300
   val DefaultZoom = 120
 
-  val Keys: Vector[String] = Vector("bpm", "zoom", "from", "to", "tracks", "fx", "level", "start")
+  val Keys: Vector[String] = Vector("bpm", "zoom", "from", "to", "tracks", "fx", "level", "start", "easy")
 
   private val letters = Map[TrackMode, Char](TrackMode.Practice -> 'p', TrackMode.Auto -> 'a', TrackMode.Hidden -> 'h')
   private val modeOf = letters.map(_.swap)
@@ -43,7 +44,8 @@ object SessionParams {
       song.tracks.map(t => if (t.index == 0) TrackMode.Practice else TrackMode.Auto),
       EffectTheme.parse(None, reducedMotion),
       EffectIntensity.Medium,
-      LoopStart.Auto
+      LoopStart.Auto,
+      false
     )
 
   def encode(state: SessionState, defaults: SessionState, song: Song): Vector[(String, String)] =
@@ -56,7 +58,8 @@ object SessionParams {
         Option.when(state.modes != defaults.modes)("tracks" -> state.modes.map(letters).mkString),
         Option.when(state.theme != defaults.theme)("fx" -> state.theme.toString),
         Option.when(state.intensity != defaults.intensity)("level" -> state.intensity.toString),
-        Option.when(state.loopStart != defaults.loopStart)("start" -> "wait")
+        Option.when(state.loopStart != defaults.loopStart)("start" -> "wait"),
+        Option.when(state.easy != defaults.easy)("easy" -> "1")
       ).flatten
 
   def decode(query: Map[String, String], defaults: SessionState, song: Song): SessionState = {
@@ -76,7 +79,8 @@ object SessionParams {
       modes,
       query.get("fx").flatMap(v => EffectTheme.values.find(_.toString == v)).getOrElse(defaults.theme),
       query.get("level").flatMap(v => EffectIntensity.values.find(_.toString == v)).getOrElse(defaults.intensity),
-      if (query.get("start").contains("wait")) LoopStart.WaitForKey else defaults.loopStart
+      if (query.get("start").contains("wait")) LoopStart.WaitForKey else defaults.loopStart,
+      if (query.get("easy").contains("1")) true else defaults.easy
     )
   }
 }
