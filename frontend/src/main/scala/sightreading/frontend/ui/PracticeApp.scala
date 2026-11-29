@@ -153,9 +153,10 @@ object PracticeApp {
     // True while a run waits at its beginning for the learner's first key.
     val holding = Var(false)
     // Listen: every track plays by itself and nothing waits. Practise: the wait mode. A song from the library opens
-    // paused, because the browser keeps audio silent until the first key or click.
+    // paused, and so does any song while the browser still keeps audio silent (a drop is not a click): it starts on the
+    // first key or click instead of playing without sound.
     val listening = Var(true)
-    val paused = Var(songName.isDefined)
+    val paused = Var(songName.isDefined || !synth.running)
     var scrubbing = false
     var placed = false
     var loopChords = Vector.empty[Chord]
