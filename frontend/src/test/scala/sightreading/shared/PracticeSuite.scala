@@ -66,4 +66,20 @@ class PracticeSuite extends munit.FunSuite {
     assertEquals(Practice.at(chords, 480, 480.0).index, 1) // a chord exactly at the position is still to play
     assert(Practice.at(chords, 480, 5000.0).finished)
   }
+
+  test("easy mode: one needed note finishes the chord, a wrong note still does not") {
+    val chords = Vector(Chord(0, Set(60, 64, 67)), Chord(480, Set(62)))
+    val easy = Practice.startAt(chords, 480, 0.0, easy = true)
+    assertEquals(easy.press(61)._2, PracticeOutcome.Wrong)
+    val (next, outcome) = easy.press(64)
+    assertEquals((outcome, next.index, next.hits), (PracticeOutcome.ChordDone, 1, Set.empty[Int]))
+    val normal = Practice.startAt(chords, 480, 0.0)
+    assertEquals(normal.press(64)._2, PracticeOutcome.Hit)
+  }
+
+  test("easy mode keeps the early-press window") {
+    val easy = Practice.startAt(Vector(Chord(2000, Set(60, 64))), 480, 0.0, easy = true)
+    assertEquals(easy.press(60)._2, PracticeOutcome.Ignored) // far too early
+    assertEquals(easy.copy(position = 1900).press(60)._2, PracticeOutcome.ChordDone)
+  }
 }

@@ -13,9 +13,9 @@ enum PracticeOutcome {
 /**
  * Wait-mode practice: the position (in ticks) moves forward until it reaches the next chord, then stops there
  * until every note of that chord has been played. A needed note played up to `earlyTicks` before its chord reaches
- * the key line counts and lets the song carry on. Pure, so it is unit-tested; the frontend only feeds it time and notes.
+ * the key line counts and lets the song carry on. In easy mode one needed note is enough for the whole chord. Pure, so it is unit-tested; the frontend only feeds it time and notes.
  */
-final case class Practice(chords: Vector[Chord], index: Int, position: Double, hits: Set[Int], earlyTicks: Double) {
+final case class Practice(chords: Vector[Chord], index: Int, position: Double, hits: Set[Int], earlyTicks: Double, easy: Boolean = false) {
 
   def finished: Boolean = index >= chords.size
 
@@ -34,6 +34,7 @@ final case class Practice(chords: Vector[Chord], index: Int, position: Double, h
       case None => (this, PracticeOutcome.Ignored)
       case Some(c) if !c.pitches(pitch) => (this, PracticeOutcome.Wrong)
       case Some(c) if position < c.tick - earlyTicks => (this, PracticeOutcome.Ignored)
+      case Some(_) if easy => (copy(index = index + 1, hits = Set.empty), PracticeOutcome.ChordDone)
       case Some(c) =>
         val now = hits + pitch
         if (c.pitches.subsetOf(now)) (copy(index = index + 1, hits = Set.empty), PracticeOutcome.ChordDone)
@@ -62,10 +63,10 @@ object Practice {
     startAt(chords, ppq, chords.headOption.fold(0.0)(_.tick - leadTicks))
 
   /** A fresh run from an exact position, which may be well before the first chord. */
-  def startAt(chords: Vector[Chord], ppq: Int, position: Double): Practice =
-    Practice(chords, 0, position, Set.empty, ppq / 2.0)
+  def startAt(chords: Vector[Chord], ppq: Int, position: Double, easy: Boolean = false): Practice =
+    Practice(chords, 0, position, Set.empty, ppq / 2.0, easy)
 
   /** A fresh run from a position inside the song: the chords before it count as done, the rest are still to play. */
-  def at(chords: Vector[Chord], ppq: Int, position: Double): Practice =
-    Practice(chords, chords.count(_.tick < position), position, Set.empty, ppq / 2.0)
+  def at(chords: Vector[Chord], ppq: Int, position: Double, easy: Boolean = false): Practice =
+    Practice(chords, chords.count(_.tick < position), position, Set.empty, ppq / 2.0, easy)
 }

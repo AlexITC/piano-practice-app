@@ -27,9 +27,10 @@ Live site: <https://alexitc.github.io/piano-practice-app/>
 - Loop any range of bars and beats, typed or dragged on a timeline strip; it defaults to the whole song. Tempo and zoom sliders; the file's tempo changes are ignored in favour of one average tempo.
 - Listen mode plays every track by itself so you can find the passage you want; Practise mode is the wait mode. Space pauses and resumes, the arrow keys seek a beat (Shift: a bar) and Home goes to the loop start. Seek by clicking the timeline strip, typing a bar.beat, or dragging or scrolling the falling notes; while paused, "Set loop start here" and "Set loop end here" mark the loop.
 - Slide a loop along the strip by dragging inside it, or step it by its own length with Previous and Next.
+- Easy mode: one note of a chord is enough to move on (wrong notes still do not). Tempo, easy mode, Restart and the loop controls stay on screen; zoom, effects, strength, loop start and reset are under "More options".
 - Loop start: right away, or hold until you play a key.
 - Effects: Plain, Neon, Sparks, Flames, Fireworks, Ripple, Lightning, Confetti, with a strength setting. Fast repeats of one pitch alternate in tone and show a `×N` badge; notes on black keys are darker with an outline.
-- Settings are kept in the URL (`bpm`, `zoom`, `from`/`to`, `tracks`, `fx`, `level`, `start`), so a link reproduces them; "Reset to defaults" clears them.
+- Settings are kept in the URL (`bpm`, `zoom`, `from`/`to`, `tracks`, `fx`, `level`, `start`, `easy`), so a link reproduces them; "Reset to defaults" clears them.
 - Keeps the screen awake while you play (released after a minute without keys).
 
 ### Song library

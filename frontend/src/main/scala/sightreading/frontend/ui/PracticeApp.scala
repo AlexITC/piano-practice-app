@@ -131,6 +131,7 @@ object PracticeApp {
     val theme = Var(initial.theme)
     val intensity = Var(initial.intensity)
     val loopStart = Var(initial.loopStart)
+    val easy = Var(initial.easy)
     // True while a run waits at its beginning for the learner's first key.
     val holding = Var(false)
     // Listen: every track plays by itself and nothing waits. Practise: the wait mode. A song from the library opens
@@ -168,7 +169,7 @@ object PracticeApp {
           song.tracks.filter(t => modes.now()(t.index) == mode).flatMap(_.notes).filter(n => n.start >= r.start && n.start < r.end)
         loopChords = Practice.chords(notesOf(TrackMode.Practice), song.ppq)
         autoNotes = notesOf(TrackMode.Auto)
-        practice = Practice.startAt(loopChords, song.ppq, r.start - lead)
+        practice = Practice.startAt(loopChords, song.ppq, r.start - lead, easy.now())
         progress.set((0, loopChords.size))
       }
       placed = true
@@ -192,7 +193,7 @@ object PracticeApp {
       if (listening.now()) practice = Practice.startAt(Vector.empty, song.ppq, math.min(math.max(tick, -lead), song.lengthTicks.toDouble))
       else {
         val r = loop.now()
-        practice = Practice.at(loopChords, song.ppq, math.min(math.max(tick, r.start - lead), r.end.toDouble))
+        practice = Practice.at(loopChords, song.ppq, math.min(math.max(tick, r.start - lead), r.end.toDouble), easy.now())
         progress.set((practice.index, loopChords.size))
       }
       stalled = false
@@ -249,8 +250,8 @@ object PracticeApp {
     }
 
     val state: Signal[SessionState] =
-      Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal).map { (b, z, l, m, t, i, s) =>
-        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s)
+      Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal).map { (b, z, l, m, t, i, s, e) =>
+        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e)
       }
 
     // The address bar follows the settings (without adding history entries), so a link reproduces them.
@@ -271,6 +272,7 @@ object PracticeApp {
       theme.set(defaults.theme)
       intensity.set(defaults.intensity)
       loopStart.set(defaults.loopStart)
+      easy.set(defaults.easy)
       restart(true)
     }
 
@@ -414,6 +416,32 @@ object PracticeApp {
         ),
         label(
           marginLeft := "16px",
+          input(
+            tpe := "checkbox",
+            checked <-- easy.signal,
+            inContext { el =>
+              onChange.mapToChecked --> { e =>
+                el.ref.blur() // a focused checkbox would swallow Space
+                easy.set(e)
+                practice = practice.copy(easy = e)
+              }
+            }
+          ),
+          " Easy: one note of a chord is enough"
+        ),
+        button(
+          tpe := "button",
+          marginLeft := "16px",
+          "Restart",
+          onClick --> { _ => restart(true) }
+        )
+      ),
+      detailsTag(
+        marginTop := "12px",
+        summaryTag("More options"),
+        div(
+          marginTop := "8px",
+        label(
           "Zoom: ",
           slider(SessionParams.MinZoom, SessionParams.MaxZoom, zoom.signal, v => zoom.set(v))
         ),
@@ -463,14 +491,9 @@ object PracticeApp {
         button(
           tpe := "button",
           marginLeft := "16px",
-          "Restart",
-          onClick --> { _ => restart(true) }
-        ),
-        button(
-          tpe := "button",
-          marginLeft := "8px",
           "Reset to defaults",
           onClick --> { _ => resetToDefaults() }
+        )
         )
       ),
       loopEditor(song, loop, bpm, applyLoop, stepLoop),
