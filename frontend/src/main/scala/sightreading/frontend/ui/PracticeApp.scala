@@ -7,13 +7,14 @@ import scala.scalajs.js.typedarray.Int8Array
 import scala.util.{Failure, Success, Try}
 
 import com.raquo.laminar.api.L.*
+import com.raquo.laminar.nodes.ReactiveHtmlElement
 import org.scalajs.dom
 
 import sightreading.frontend.audio.Synth
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, EffectIntensity, EffectTheme, InputMode, LibraryScan, LoopRange, LoopStart, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, SessionParams, SessionState, Song, SongNote, TrackMode}
+import sightreading.shared.{AutoPlay, Bars, Chord, EffectIntensity, EffectTheme, InputMode, LibraryScan, LoopRange, LoopStart, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, SessionParams, SessionState, Song, SongNote, TrackMode}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -132,6 +133,13 @@ object PracticeApp {
     val loopStart = Var(initial.loopStart)
     // True while a run waits at its beginning for the learner's first key.
     val holding = Var(false)
+    // Listen: every track plays by itself and nothing waits. Practise: the wait mode. A song from the library opens
+    // paused, because the browser keeps audio silent until the first key or click.
+    val listening = Var(true)
+    val paused = Var(songName.isDefined)
+    var scrubbing = false
+    var placed = false
+    var loopChords = Vector.empty[Chord]
     val effects = new ParticleSystem(scala.util.Random)
     val repeats = Repeats.of(song)
     // Strikes wait here until the next frame, which knows the canvas width the key positions depend on.
@@ -145,27 +153,72 @@ object PracticeApp {
     var clock = 0.0
     val bars = song.lengthTicks / song.barTicks
 
-    // A new run of the loop. The learner's tracks decide the chords; the auto-play tracks sound as the song passes.
-    def restart(resetPass: Boolean): Unit = {
+    // A new run. Practising: the learner's tracks decide the chords, the auto-play tracks sound as the song passes.
+    // Listening: every shown track sounds, over the whole song, from where it is now unless told otherwise.
+    def restart(resetPass: Boolean, listenFrom: Option[Double] = None): Unit = {
       val r = loop.now()
-      def notesOf(mode: TrackMode): Vector[SongNote] =
-        song.tracks.filter(t => modes.now()(t.index) == mode).flatMap(_.notes).filter(n => n.start >= r.start && n.start < r.end)
-      val chords = Practice.chords(notesOf(TrackMode.Practice), song.ppq)
-      autoNotes = notesOf(TrackMode.Auto)
-      practice = Practice.startAt(chords, song.ppq, (r.start - LeadBeats * song.beatTicks).toDouble)
-      progress.set((0, chords.size))
+      val lead = (LeadBeats * song.beatTicks).toDouble
+      if (listening.now()) {
+        loopChords = Vector.empty
+        autoNotes = song.tracks.filter(t => modes.now()(t.index) != TrackMode.Hidden).flatMap(_.notes)
+        practice = Practice.startAt(Vector.empty, song.ppq, listenFrom.getOrElse(if (placed) practice.position else r.start - lead))
+        progress.set((0, 0))
+      } else {
+        def notesOf(mode: TrackMode): Vector[SongNote] =
+          song.tracks.filter(t => modes.now()(t.index) == mode).flatMap(_.notes).filter(n => n.start >= r.start && n.start < r.end)
+        loopChords = Practice.chords(notesOf(TrackMode.Practice), song.ppq)
+        autoNotes = notesOf(TrackMode.Auto)
+        practice = Practice.startAt(loopChords, song.ppq, r.start - lead)
+        progress.set((0, loopChords.size))
+      }
+      placed = true
       if (resetPass) pass.set(1)
       stalled = false
       pendingStrikes = Vector.empty
       effects.clear()
       synth.allOff()
-      holding.set(loopStart.now() == LoopStart.WaitForKey)
+      holding.set(!listening.now() && loopStart.now() == LoopStart.WaitForKey)
     }
     restart(true)
 
     def applyLoop(r: LoopRange): Unit = {
       loop.set(r) // also re-syncs the text fields when the typed values were adjusted
       restart(true)
+    }
+
+    // Moves the song position. Listening goes anywhere in the song; practising stays inside the loop.
+    def seekTo(tick: Double): Unit = {
+      val lead = (LeadBeats * song.beatTicks).toDouble
+      if (listening.now()) practice = Practice.startAt(Vector.empty, song.ppq, math.min(math.max(tick, -lead), song.lengthTicks.toDouble))
+      else {
+        val r = loop.now()
+        practice = Practice.at(loopChords, song.ppq, math.min(math.max(tick, r.start - lead), r.end.toDouble))
+        progress.set((practice.index, loopChords.size))
+      }
+      stalled = false
+      pendingStrikes = Vector.empty
+      effects.clear()
+      synth.allOff()
+    }
+
+    def togglePause(): Unit = {
+      val next = !paused.now()
+      paused.set(next)
+      if (next) synth.allOff()
+    }
+
+    // The paused position, to the nearest beat, becomes one end of the loop.
+    def setLoopStartHere(): Unit = {
+      val p = math.max(practice.position, 0.0).round.toInt
+      applyLoop(LoopRange.clamp(p, math.max(loop.now().end, p + song.beatTicks), song))
+    }
+    def setLoopEndHere(): Unit = {
+      val p = math.max(practice.position, 0.0).round.toInt
+      applyLoop(LoopRange.clamp(math.min(loop.now().start, p - song.beatTicks), p, song))
+    }
+    def stepLoop(direction: Int): Unit = {
+      val r = loop.now()
+      applyLoop(LoopRange.shifted(r, direction * (r.end - r.start), song))
     }
 
     def onNote(ev: NoteEvent): Unit = ev match {
@@ -176,8 +229,9 @@ object PracticeApp {
         // The key that starts a held run only starts it; it is not judged against the first chord.
         val starting = holding.now()
         if (starting) holding.set(false)
+        val notJudged = starting || paused.now()
         val chordTracks = practice.current.map(_.tracks).getOrElse(Map.empty)
-        val (next, outcome) = if (starting) (practice, PracticeOutcome.Ignored) else practice.press(pitch)
+        val (next, outcome) = if (notJudged) (practice, PracticeOutcome.Ignored) else practice.press(pitch)
         practice = next
         outcome match {
           case PracticeOutcome.Wrong => wrong += pitch -> (clock + WrongFlashMs)
@@ -220,11 +274,28 @@ object PracticeApp {
       restart(true)
     }
 
-    val strip = new TimelineStrip(song, () => loop.now(), applyLoop)
-    val canvas = canvasTag(
+    val strip = new TimelineStrip(song, () => loop.now(), applyLoop, t => seekTo(t.toDouble))
+    // Dragging the falling notes (or the wheel) scrubs: notes moving down is the song moving forward.
+    var scrub = Option.empty[(Double, Double)]
+    lazy val canvas: ReactiveHtmlElement[dom.html.Canvas] = canvasTag(
       display.block,
       width := "100%",
-      height := s"${PracticeCanvas.TotalHeight}px"
+      height := s"${PracticeCanvas.TotalHeight}px",
+      styleProp("touch-action") := "none"
+    ).amend(
+      onPointerDown --> { ev =>
+        if (ev.clientY - canvas.ref.getBoundingClientRect().top < PracticeCanvas.LaneHeight) {
+          scrub = Some((ev.clientY, practice.position))
+          scrubbing = true
+          canvas.ref.setPointerCapture(ev.pointerId)
+        }
+      },
+      onPointerMove --> { ev =>
+        scrub.foreach((y0, p0) => seekTo(p0 + (ev.clientY - y0) * song.beatTicks / zoom.now()))
+      },
+      onPointerUp --> { _ => scrub = None; scrubbing = false },
+      onPointerCancel --> { _ => scrub = None; scrubbing = false },
+      onWheel.preventDefault --> { ev => seekTo(practice.position + ev.deltaY * song.beatTicks / zoom.now()) }
     )
     var running = true
     var last = 0.0
@@ -236,7 +307,7 @@ object PracticeApp {
         last = now
         clock = now
         val before = practice.position
-        practice = if (holding.now()) practice else practice.advance(dt * bpm.now() * song.ppq / 60000.0)
+        practice = if (holding.now() || paused.now() || scrubbing) practice else practice.advance(dt * bpm.now() * song.ppq / 60000.0)
         val after = practice.position
         val waiting = practice.current.exists(c => after >= c.tick)
         AutoPlay.events(autoNotes, before, after).foreach {
@@ -247,7 +318,9 @@ object PracticeApp {
         // While the song waits for the learner, whatever played by itself goes quiet instead of droning on.
         if (waiting && !stalled) synth.allOff()
         stalled = waiting
-        if (practice.finished && after >= loop.now().end) {
+        if (listening.now()) {
+          if (after >= song.lengthTicks) restart(false, Some(-(LeadBeats * song.beatTicks).toDouble))
+        } else if (practice.finished && after >= loop.now().end) {
           pass.update(_ + 1)
           restart(false)
         }
@@ -291,15 +364,37 @@ object PracticeApp {
         val _ = dom.window.requestAnimationFrame(loopFrame)
       }
 
+    // Space pauses and resumes, except while a field or list has the keyboard.
+    val onSpace: js.Function1[dom.KeyboardEvent, Unit] = { ev =>
+      val typing = ev.target match {
+        case i: dom.HTMLInputElement => i.`type` == "text" || i.`type` == "file"
+        case _: dom.HTMLSelectElement | _: dom.HTMLTextAreaElement => true
+        case _ => false
+      }
+      if (ev.code == "Space" && !ev.repeat && !typing) {
+        ev.preventDefault()
+        dom.document.activeElement match {
+          case b: dom.HTMLButtonElement => b.blur() // otherwise releasing the key would also press the button
+          case _ => ()
+        }
+        togglePause()
+      }
+    }
+
     div(
       midi.events --> Observer[NoteEvent](onNote),
       state.changes.debounce(300) --> Observer[SessionState](writeUrl),
-      onMountCallback(_ => { val _ = dom.window.requestAnimationFrame(loopFrame) }),
+      onMountCallback { _ =>
+        dom.window.addEventListener("keydown", onSpace)
+        val _ = dom.window.requestAnimationFrame(loopFrame)
+      },
       onUnmountCallback { _ =>
+        dom.window.removeEventListener("keydown", onSpace)
         running = false
         wake.dispose()
       },
       trackPicker(song, modes, () => restart(true)),
+      transport(song, listening, paused, () => togglePause(), m => { listening.set(m); paused.set(false); restart(true) }, () => setLoopStartHere(), () => setLoopEndHere(), t => seekTo(t.toDouble)),
       div(
         marginTop := "12px",
         label(
@@ -369,15 +464,18 @@ object PracticeApp {
           onClick --> { _ => resetToDefaults() }
         )
       ),
-      loopEditor(song, loop, bpm, applyLoop),
+      loopEditor(song, loop, bpm, applyLoop, stepLoop),
       p(
         role := "status",
         child.text <-- position.signal.distinct,
         span(marginLeft := "16px", child.text <-- pass.signal.map(n => s"Pass $n")),
         span(
           marginLeft := "16px",
-          child.text <-- progress.signal.map((done, total) => if (total == 0) "Nothing to practise" else s"Chord $done / $total")
+          child.text <-- progress.signal.combineWith(listening.signal).map { case (done, total, l) =>
+            if (l) "Listening" else if (total == 0) "Nothing to practise" else s"Chord $done / $total"
+          }
         ),
+        span(marginLeft := "16px", fontWeight := "bold", child.text <-- paused.signal.map(p => if (p) "Paused, press Space to play" else "")),
         span(marginLeft := "16px", fontWeight := "bold", child.text <-- holding.signal.map(h => if (h) "Play any key to start" else "")),
         span(marginLeft := "16px", color := "#666", child.text <-- wake.awake.map(a => if (a) "Screen kept awake" else ""))
       ),
@@ -399,8 +497,53 @@ object PracticeApp {
       }
     )
 
+  /** Play or pause, listen or practise, jump to a position, and mark the loop ends at the paused position. */
+  private def transport(
+      song: Song,
+      listening: Var[Boolean],
+      paused: Var[Boolean],
+      toggle: () => Unit,
+      setListening: Boolean => Unit,
+      loopStartHere: () => Unit,
+      loopEndHere: () => Unit,
+      goTo: Int => Unit
+  ): HtmlElement = {
+    val target = input(tpe := "text", size := 5, maxLength := 7)
+    div(
+      marginTop := "12px",
+      button(tpe := "button", child.text <-- paused.signal.map(p => if (p) "Play (Space)" else "Pause (Space)"), onClick --> { _ => toggle() }),
+      label(
+        marginLeft := "16px",
+        "Mode: ",
+        select(
+          inContext { el =>
+            onChange.mapToValue --> { v =>
+              el.ref.blur()
+              setListening(v == "listen")
+            }
+          },
+          option(value := "listen", "Listen (plays itself)"),
+          option(value := "practise", "Practise (waits for you)"),
+          value <-- listening.signal.map(l => if (l) "listen" else "practise")
+        )
+      ),
+      form(
+        display.inlineBlock,
+        marginLeft := "16px",
+        onSubmit.preventDefault --> { _ =>
+          Bars.parse(target.ref.value, song).foreach(goTo)
+        },
+        label("Go to bar.beat "),
+        target,
+        button(tpe := "submit", marginLeft := "4px", "Go")
+      ),
+      button(tpe := "button", marginLeft := "16px", "Set loop start here", disabled <-- paused.signal.map(!_), onClick --> { _ => loopStartHere() }),
+      button(tpe := "button", marginLeft := "4px", "Set loop end here", disabled <-- paused.signal.map(!_), onClick --> { _ => loopEndHere() })
+    )
+  }
+
   /** From and to as bar.beat, with the times they fall at; a form so that Enter applies them. */
-  private def loopEditor(song: Song, loop: Var[LoopRange], bpm: Var[Int], apply: LoopRange => Unit): HtmlElement = {
+  private def loopEditor(song: Song, loop: Var[LoopRange], bpm: Var[Int], apply: LoopRange => Unit, step: Int => Unit): HtmlElement = {
     def field(text: Signal[String]): Input =
       input(tpe := "text", size := 5, maxLength := 7, value <-- text)
     val from = field(loop.signal.map(r => Bars.format(r.start, song)))
@@ -429,6 +572,8 @@ object PracticeApp {
         "Full track",
         onClick --> { _ => apply(LoopRange.full(song)) }
       ),
+      button(tpe := "button", marginLeft := "8px", "◀ Previous", onClick --> { _ => step(-1) }),
+      button(tpe := "button", marginLeft := "4px", "Next ▶", onClick --> { _ => step(1) }),
       // Two text fields only submit on Enter when the form has a submit button.
       button(tpe := "submit", marginLeft := "12px", "Set"),
       span(marginLeft := "12px", color := "#666", "or drag on the strip below")

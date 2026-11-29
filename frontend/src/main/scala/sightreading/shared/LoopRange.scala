@@ -15,4 +15,11 @@ object LoopRange {
     val e = math.min(math.max(snap(end), s + beat), song.lengthTicks)
     LoopRange(s, e)
   }
+
+  /** The same length moved by `by` ticks, snapped to beats and kept inside the song. */
+  def shifted(r: LoopRange, by: Int, song: Song): LoopRange = {
+    val length = r.end - r.start
+    val start = math.min(math.max(r.start + by, 0), math.max(song.lengthTicks - length, 0))
+    clamp(start, start + length, song)
+  }
 }

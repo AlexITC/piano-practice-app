@@ -75,6 +75,25 @@ class LoopAndLibrarySuite extends munit.FunSuite {
   }
 }
 
+class LoopShiftSuite extends munit.FunSuite {
+  // 4/4 at 480 ppq: a beat is 480 ticks, a bar 1920, and the song is 10 bars.
+  private val song = Song(480, Vector(SongTrack(0, "A", Vector(SongNote(60, 0, 19200, 0)))), 80, 4, 480)
+
+  test("a shifted loop keeps its length") {
+    assertEquals(LoopRange.shifted(LoopRange(1920, 5760), 3840, song), LoopRange(5760, 9600))
+    assertEquals(LoopRange.shifted(LoopRange(5760, 9600), -3840, song), LoopRange(1920, 5760))
+  }
+
+  test("it stops at the ends of the song instead of shrinking") {
+    assertEquals(LoopRange.shifted(LoopRange(1920, 5760), -10000, song), LoopRange(0, 3840))
+    assertEquals(LoopRange.shifted(LoopRange(13440, 17280), 10000, song), LoopRange(15360, 19200))
+  }
+
+  test("the whole song cannot move") {
+    assertEquals(LoopRange.shifted(LoopRange.full(song), 1920, song), LoopRange.full(song))
+  }
+}
+
 class DefaultCoverSuite extends munit.FunSuite {
   test("the default cover is an SVG data URI, the same for one title, and has no markup from the title") {
     val uri = DefaultCover.dataUri("Moon <script>")
