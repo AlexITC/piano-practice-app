@@ -318,8 +318,8 @@ object PracticeApp {
     var last = 0.0
     lazy val loopFrame: js.Function1[Double, Unit] = frame(_)
 
-    def frame(now: Double): Unit =
-      if (running) {
+    // One tick of the song: time moves on, auto-play notes sound, the run wraps. Drawing is left out when the tab is hidden.
+    def step(now: Double, visible: Boolean): Unit = {
         val dt = math.min(if (last == 0.0) 0.0 else now - last, MaxFrameMs)
         last = now
         clock = now
@@ -343,6 +343,8 @@ object PracticeApp {
         }
         wake.tick(now)
         wrong = wrong.filter(_._2 > clock)
+        if (!visible) pendingStrikes = Vector.empty
+        else {
         val shown = song.tracks.map(_.index).filter(i => modes.now()(i) != TrackMode.Hidden).toSet
         val bar = math.min((math.max(after, 0.0) / song.barTicks).toInt + 1, bars)
         position.set(s"Bar $bar / $bars, ${Bars.formatTime(after, song, bpm.now())} / ${Bars.formatTime(song.lengthTicks.toDouble, song, bpm.now())}")
@@ -378,8 +380,23 @@ object PracticeApp {
         val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, litTrack, wrong.keySet, waitingFor, currentTheme, repeats)
         PracticeCanvas.draw(ctx, cssWidth, frameData, EffectLayer.drawTall(_, effects.particles, currentTheme))
         EffectLayer.drawFlashes(ctx, effects.particles, currentTheme)
+        }
+    }
+
+    def frame(now: Double): Unit =
+      if (running) {
+        step(now, visible = true)
         val _ = dom.window.requestAnimationFrame(loopFrame)
       }
+
+    // A hidden tab gets no animation frames, which used to leave a sounding note held. A timer inside a worker is not
+    // throttled like page timers, so it keeps the song and its sound going while the tab is in the background.
+    val ticker: Option[js.Dynamic] = Try {
+      val blob = js.Dynamic.newInstance(js.Dynamic.global.Blob)(js.Array("setInterval(() => postMessage(0), 25)"), js.Dynamic.literal(`type` = "text/javascript"))
+      val worker = js.Dynamic.newInstance(js.Dynamic.global.Worker)(js.Dynamic.global.URL.createObjectURL(blob))
+      worker.onmessage = ((_: js.Any) => if (running && dom.document.hidden) step(dom.window.performance.now(), visible = false)): js.Function1[js.Any, Unit]
+      worker
+    }.toOption
 
     // Space pauses and resumes; Left and Right move a beat (a bar with Shift), Home goes to the loop start. None of
     // it applies while a field, list or slider has the keyboard.
@@ -417,6 +434,7 @@ object PracticeApp {
       onUnmountCallback { _ =>
         dom.window.removeEventListener("keydown", onKey)
         running = false
+        ticker.foreach(_.terminate())
         wake.dispose()
       },
       trackPicker(song, modes, () => restart(true)),
