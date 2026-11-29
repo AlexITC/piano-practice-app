@@ -16,9 +16,18 @@
         #app { display: none; }
         #too-narrow { display: block; }
       }
+      nav { display: flex; gap: 20px; padding: 12px 0; border-bottom: 1px solid #ddd; margin-bottom: 8px; max-width: 1600px; margin-left: auto; margin-right: auto; }
+      nav a { color: #444; text-decoration: none; padding: 2px 0; }
+      nav a:hover { color: #2f80ed; }
+      nav a[aria-current] { color: #000; font-weight: 600; border-bottom: 2px solid #2f80ed; }
     </style>
   </head>
   <body>
+    <nav aria-label="Pages">
+      <a href="index.html" aria-current="page">Sight reading</a>
+      <a href="practice.html">Practice a MIDI file</a>
+      <a href="gallery.html">Song library</a>
+    </nav>
     <div id="too-narrow" role="alert">This trainer needs a screen at least 1024 px wide</div>
     <div id="app"></div>
     <script src="vexflow.js"></script>

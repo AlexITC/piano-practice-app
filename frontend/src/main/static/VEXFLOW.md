@@ -14,4 +14,4 @@
 
 Download the tarball into a fresh empty directory, confirm its integrity matches `npm view vexflow@<version> dist.integrity`, extract `package/build/cjs/vexflow.js`, and compare `shasum -a 512` against the value above. Update this file whenever the bundle changes.
 
-Used by `frontend/.../notation/` (see ADR-001). Loaded by a `<script>` tag in `frontend/src/main/static/index.html` before `main.js`. The bundle embeds its fonts; the app never calls `loadFonts`, so no request goes to a CDN at runtime (checked in Chrome).
+Used by `frontend/.../notation/`. Loaded by a `<script>` tag in `frontend/src/main/static/index.html` before `main.js`. The bundle embeds its fonts; the app never calls `loadFonts`, so no request goes to a CDN at runtime (checked in Chrome).
