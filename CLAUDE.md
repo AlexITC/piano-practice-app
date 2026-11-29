@@ -1,11 +1,11 @@
 # CLAUDE.md
 
-Piano sight-reading trainer: a browser app that generates endless random sheet music and advances as the learner plays, using an on-screen keyboard or a real piano over Web MIDI. This is a **training project**; keep it small and avoid over-engineering. Scope lives in `docs/prd.md`, so check it before adding features. Anything under its "Out of scope" section (rhythm scoring, MusicXML, social features, native apps) should not be built.
+Piano sight-reading trainer: a browser app that generates endless random sheet music and advances as the learner plays, using an on-screen keyboard or a real piano over Web MIDI. This is a **training project**; keep it small and avoid over-engineering. Keep to piano practice with a MIDI piano: no rhythm scoring, MusicXML, social features or native apps.
 
 ## Stack
 
-- **Scala 3.9.0**, **sbt 1.13.1**, **JDK 25**. These pins date from when the project had a backend (see ADR-006); they are kept as they are, and relaxing them is possible later.
-- **One module, no backend** (ADR-006): **Scala.js** (1.23) + **Laminar** for the UI, `scalajs-dom` for browser APIs. Notation rendering uses VexFlow behind a typed facade in the `notation` package (vendored UMD bundle loaded by a script tag, no npm). Web Audio is used for key sound (US-03); Web MIDI (US-05) goes through a minimal private facade in `input/WebMidi.scala`, since scalajs-dom 2.8.1 has no MIDI types. Persistence is `localStorage` only.
+- **Scala 3.9.0**, **sbt 1.13.1**, **JDK 25**. These pins date from when the project had a backend; they are kept as they are, and relaxing them is possible later.
+- **One module, no backend**: **Scala.js** (1.23) + **Laminar** for the UI, `scalajs-dom` for browser APIs. Notation rendering uses VexFlow behind a typed facade in the `notation` package (vendored UMD bundle loaded by a script tag, no npm). Web Audio is used for key sound; Web MIDI goes through a minimal private facade in `input/WebMidi.scala`, since scalajs-dom 2.8.1 has no MIDI types. Persistence is `localStorage` only.
 - **Tests**: munit, running on Scala.js/Node (needs Node via `nvm use`).
 - **Toolchain pins:** `.sdkmanrc` (Temurin JDK 25 + sbt 1.13.1, apply with `sdk env`) and `.nvmrc` (Node 26, apply with `nvm use`; needed to run tests). In a fresh shell run `sdk env` and `nvm use` before sbt, otherwise the default JDK may be used.
 - **Local server:** `docker-compose.yml` serves `dist/` with `nginx:1.28-alpine` on port 8080 (`sbt dist && docker compose up -d`); `jwebserver -d "$PWD/dist" -p 8080` also works. MIDI needs localhost or HTTPS.

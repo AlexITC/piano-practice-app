@@ -5,7 +5,7 @@ val laminarVersion = "17.2.1"
 val domVersion     = "2.8.1"
 
 // Scala 3.9.0, sbt 1.13.1 and JDK 25 are kept as the project was built with them;
-// relaxing them is possible later (see ADR-006).
+// relaxing them is possible later.
 ThisBuild / scalaVersion := "3.9.0"
 ThisBuild / organization := "com.alexitc.sightreading"
 

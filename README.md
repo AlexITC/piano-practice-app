@@ -1,26 +1,44 @@
-# Sight-Reading Trainer
+# Piano Practice
 
-A browser app for practising piano sight reading. It generates endless random sheet music; you play it on an on-screen keyboard or a real piano over MIDI, and the music advances as you play. See [docs/prd.md](docs/prd.md) for the product scope.
+Browser tools for practising piano, played on a real piano over MIDI. Three pages, one static site:
 
-The app is frontend-only: a static site built from one Scala.js module. There is no server and no database; settings live in the browser (see [ADR-006](docs/adr/006-frontend-only.md)).
+- **Sight reading** (`index.html`): endless random sheet music that advances as you play.
+- **Practice a MIDI file** (`practice.html`): a Synthesia-style view with an 88-key keyboard and falling notes that wait for you.
+- **Song library** (`gallery.html`): a folder of your MIDI files shown as cards with covers; each opens in the practice page.
+
+The app is frontend-only: a static site built from one Scala.js module. There is no server and no database; settings live in the browser (`localStorage`) or in the page URL.
+
+Live site: <https://alexitc.github.io/piano-practice-app/>
 
 ## Features
 
+### Sight reading
+
 - Endless random grand-staff music that scrolls as you play, keeping the current note in the middle; played notes stay visible in grey.
 - Hand modes: right, left or both. In both-hands mode each step has one or two notes.
-- Input: on-screen piano keyboard (mouse or computer keys, with black keys and a marked middle C) or a real piano over Web MIDI, connected automatically. With MIDI, both hands are played together; with the virtual keyboard, one after the other.
-- Sound through Web Audio, with a mute toggle.
-- Wrong-key feedback on the staff and the keyboard.
-- Streak and records (single hand and both hands), kept in `localStorage`.
-- Note names in English or Spanish (`C4` / `Do4`).
+- Input: on-screen piano keyboard (mouse or computer keys, with black keys and a marked middle C) or a real piano over Web MIDI, connected automatically.
+- Sound through Web Audio, with a mute toggle; wrong-key feedback on the staff and the keyboard.
+- Streak and records (single hand and both hands), and note names in English or Spanish (`C4` / `Do4`), kept in `localStorage`.
 
-Settings (hand mode, mute, note language) and records are remembered in the browser.
+### Practice a MIDI file
+
+- Load a `.mid` file (formats 0 and 1); each track or channel gets its own colour. Notes fall onto an 88-key keyboard and the song waits until you play the right keys, black keys included.
+- Per track: "I play it", "Plays itself" (it sounds as the song passes) or "Hidden".
+- Loop any range of bars and beats, typed or dragged on a timeline strip; it defaults to the whole song. Tempo and zoom sliders; the file's tempo changes are ignored in favour of one average tempo.
+- Loop start: right away, or hold until you play a key.
+- Effects: Plain, Neon, Sparks, Flames, Fireworks, Ripple, Lightning, Confetti, with a strength setting. Fast repeats of one pitch alternate in tone and show a `×N` badge; notes on black keys are darker with an outline.
+- Settings are kept in the URL (`bpm`, `zoom`, `from`/`to`, `tracks`, `fx`, `level`, `start`), so a link reproduces them; "Reset to defaults" clears them.
+- Keeps the screen awake while you play (released after a minute without keys).
+
+### Song library
+
+- Choose a folder once (Chrome/Edge, File System Access API); `Name.mid` is the title and `Name.jpg`, `.png` or `.webp` next to it is the cover. Songs without a cover get a generated one.
 
 ## Project structure
 
 | Module | Path | What it is |
 |---|---|---|
-| `frontend` | `frontend/` | The whole app: a Scala.js single-page app using [Laminar](https://laminar.dev), plus the pure logic (package `sightreading.shared`: settings, note generator, score state machine) in plain Scala files with no DOM use. |
+| `frontend` | `frontend/` | The whole app: a Scala.js single-page app using [Laminar](https://laminar.dev), plus the pure logic (package `sightreading.shared`: settings, note generator, score state machine, MIDI file parser, practice engine, effects) in plain Scala files with no DOM use. |
 | `root` | `.` | Aggregates `frontend`, so plain `sbt compile`, `sbt test` and `sbt dist` work. |
 
 ## Prerequisites
@@ -43,7 +61,7 @@ java -version     # must report 25.x
 
 ## Build and run
 
-`sbt dist` builds the static site into `dist/` (`index.html`, `main.js`, `main.js.map`, `vexflow.js`). Any static file server can serve that folder.
+`sbt dist` builds the static site into `dist/` (`index.html`, `practice.html`, `gallery.html`, `main.js`, `main.js.map`, `vexflow.js`). Any static file server can serve that folder.
 
 One command to build and serve it on <http://localhost:8080> with Docker (`docker-compose.yml` runs `nginx:1.28-alpine` with `./dist` mounted read-only):
 
@@ -76,13 +94,12 @@ Web MIDI needs a secure context; `http://localhost` counts as one, so both optio
 docker-compose.yml          serves dist/ on localhost:8080 (nginx)
 build.sbt                   the frontend module and the `dist` task
 project/                    sbt version and plugin (Scala.js)
-frontend/src/main/scala/    sightreading/frontend: Laminar UI (Main, ui/, input/, audio/, notation/)
+frontend/src/main/scala/    sightreading/frontend: Laminar UI (Main, ui/, input/, audio/, notation/, library/, system/)
                             (storage/ is the only code that touches localStorage)
                             sightreading/shared: pure logic, no DOM
-frontend/src/main/static/   index.html and the vendored vexflow.js (copied into dist/)
+frontend/src/main/static/   the three HTML pages and the vendored vexflow.js (copied into dist/)
 frontend/src/test/scala/    munit tests for the pure logic
-docs/                       PRD, ADRs, user stories, dependency licenses
-REFLECTION.md               notes on how the project was built
+.github/workflows/          CI (lint, tests, build) and the GitHub Pages deploy
 ```
 
 ## Known limitations
@@ -90,5 +107,5 @@ REFLECTION.md               notes on how the project was built
 - Web MIDI works in Chrome/Edge (and Firefox), not Safari, and needs HTTPS or localhost.
 - Browsers only start audio after a user click; the app shows "Click anywhere to enable sound" until then.
 - The layout is fixed-width and needs a screen at least 1024 px wide; narrower windows show a message instead of the app.
-- ADRs 001–005 describe the original backend design and are superseded by [ADR-006](docs/adr/006-frontend-only.md).
-- There is no hosting or deployment setup; the build uses `fastLinkJS` (a production build would use `fullLinkJS`).
+- The site is deployed to GitHub Pages from `main` (`.github/workflows/pages.yml`); the build uses `fastLinkJS` (a production build would use `fullLinkJS`).
+- The song library needs the File System Access API (Chrome/Edge); without it, `practice.html` still opens a single file.
