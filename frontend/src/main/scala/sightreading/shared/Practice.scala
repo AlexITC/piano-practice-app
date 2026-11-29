@@ -64,4 +64,8 @@ object Practice {
   /** A fresh run from an exact position, which may be well before the first chord. */
   def startAt(chords: Vector[Chord], ppq: Int, position: Double): Practice =
     Practice(chords, 0, position, Set.empty, ppq / 2.0)
+
+  /** A fresh run from a position inside the song: the chords before it count as done, the rest are still to play. */
+  def at(chords: Vector[Chord], ppq: Int, position: Double): Practice =
+    Practice(chords, chords.count(_.tick < position), position, Set.empty, ppq / 2.0)
 }

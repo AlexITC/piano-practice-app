@@ -58,4 +58,12 @@ class PracticeSuite extends munit.FunSuite {
     assertEquals(done.advance(100).position, done.position + 100)
     assertEquals(done.press(60)._2, PracticeOutcome.Ignored)
   }
+
+  test("starting at a position counts the chords before it as done") {
+    val chords = Vector(Chord(0, Set(60)), Chord(480, Set(62)), Chord(960, Set(64)))
+    val p = Practice.at(chords, 480, 500.0)
+    assertEquals((p.index, p.position, p.current.map(_.tick)), (2, 500.0, Some(960)))
+    assertEquals(Practice.at(chords, 480, 480.0).index, 1) // a chord exactly at the position is still to play
+    assert(Practice.at(chords, 480, 5000.0).finished)
+  }
 }

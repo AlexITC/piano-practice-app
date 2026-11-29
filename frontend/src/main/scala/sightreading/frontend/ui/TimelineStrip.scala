@@ -7,9 +7,10 @@ import sightreading.shared.{LoopRange, Song}
 
 /**
  * The whole song in one strip: its notes, the loop region with two handles, and where the song is now.
- * Dragging a handle moves that end of the loop; dragging on empty strip selects a new region.
+ * Dragging a handle moves that end of the loop; dragging inside a loop that is not the whole song slides it,
+ * keeping its length; dragging elsewhere selects a new region; a plain click moves the song position there.
  */
-final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange => Unit) {
+final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange => Unit, onSeek: Int => Unit) {
 
   private val Height = 48
   private val GrabPx = 8.0
@@ -18,6 +19,7 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
   private enum Drag {
     case Start, End
     case Fresh(anchorTick: Int, anchorX: Double)
+    case Slide(anchorTick: Int, anchorX: Double, from: LoopRange)
   }
 
   private var drag = Option.empty[Drag]
@@ -44,6 +46,7 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
         drag = Some(
           if (math.abs(px - pxOf(r.start)) <= GrabPx) Drag.Start
           else if (math.abs(px - pxOf(r.end)) <= GrabPx) Drag.End
+          else if (r != LoopRange.full(song) && px > pxOf(r.start) && px < pxOf(r.end)) Drag.Slide(tickAt(px), px, r)
           else Drag.Fresh(tickAt(px), px)
         )
         c.ref.setPointerCapture(ev.pointerId)
@@ -58,10 +61,18 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
             case Drag.End   => draft = Some(LoopRange.clamp(r.start, math.max(t, r.start + song.beatTicks), song))
             case Drag.Fresh(anchor, anchorX) =>
               if (math.abs(px - anchorX) >= MinDragPx) draft = Some(LoopRange.clamp(math.min(anchor, t), math.max(anchor, t), song))
+            case Drag.Slide(anchor, anchorX, from) =>
+              if (math.abs(px - anchorX) >= MinDragPx) draft = Some(LoopRange.shifted(from, t - anchor, song))
           }
         }
       },
       onPointerUp --> { _ =>
+        // A press that never became a drag is a click: go to that position.
+        if (draft.isEmpty) drag.foreach {
+          case Drag.Fresh(tick, _)    => onSeek(tick)
+          case Drag.Slide(tick, _, _) => onSeek(tick)
+          case _                      => ()
+        }
         draft.foreach(onSelect)
         draft = None
         drag = None
