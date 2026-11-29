@@ -13,7 +13,7 @@ import sightreading.frontend.audio.Synth
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, EffectTheme, InputMode, LibraryScan, LoopRange, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, SessionParams, SessionState, Song, SongNote, TrackMode}
+import sightreading.shared.{AutoPlay, Bars, EffectIntensity, EffectTheme, InputMode, LibraryScan, LoopRange, LoopStart, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, SessionParams, SessionState, Song, SongNote, TrackMode}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -128,6 +128,10 @@ object PracticeApp {
     val position = Var("")
     val wake = new ScreenWakeLock
     val theme = Var(initial.theme)
+    val intensity = Var(initial.intensity)
+    val loopStart = Var(initial.loopStart)
+    // True while a run waits at its beginning for the learner's first key.
+    val holding = Var(false)
     val effects = new ParticleSystem(scala.util.Random)
     val repeats = Repeats.of(song)
     // Strikes wait here until the next frame, which knows the canvas width the key positions depend on.
@@ -155,6 +159,7 @@ object PracticeApp {
       pendingStrikes = Vector.empty
       effects.clear()
       synth.allOff()
+      holding.set(loopStart.now() == LoopStart.WaitForKey)
     }
     restart(true)
 
@@ -168,8 +173,11 @@ object PracticeApp {
         wake.keyPressed(dom.window.performance.now())
         held += pitch
         synth.noteOn(pitch, InputMode.Midi)
+        // The key that starts a held run only starts it; it is not judged against the first chord.
+        val starting = holding.now()
+        if (starting) holding.set(false)
         val chordTracks = practice.current.map(_.tracks).getOrElse(Map.empty)
-        val (next, outcome) = practice.press(pitch)
+        val (next, outcome) = if (starting) (practice, PracticeOutcome.Ignored) else practice.press(pitch)
         practice = next
         outcome match {
           case PracticeOutcome.Wrong => wrong += pitch -> (clock + WrongFlashMs)
@@ -187,8 +195,8 @@ object PracticeApp {
     }
 
     val state: Signal[SessionState] =
-      Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal).map { (b, z, l, m, t) =>
-        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t)
+      Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal).map { (b, z, l, m, t, i, s) =>
+        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s)
       }
 
     // The address bar follows the settings (without adding history entries), so a link reproduces them.
@@ -207,6 +215,8 @@ object PracticeApp {
       bpm.set(defaults.bpm)
       zoom.set(defaults.zoom)
       theme.set(defaults.theme)
+      intensity.set(defaults.intensity)
+      loopStart.set(defaults.loopStart)
       restart(true)
     }
 
@@ -226,7 +236,7 @@ object PracticeApp {
         last = now
         clock = now
         val before = practice.position
-        practice = practice.advance(dt * bpm.now() * song.ppq / 60000.0)
+        practice = if (holding.now()) practice else practice.advance(dt * bpm.now() * song.ppq / 60000.0)
         val after = practice.position
         val waiting = practice.current.exists(c => after >= c.tick)
         AutoPlay.events(autoNotes, before, after).foreach {
@@ -262,21 +272,22 @@ object PracticeApp {
         val litTrack = userTracks.filter((pitch, _) => held(pitch)) ++ autoLit
         val lit = held ++ autoLit.keys
         val currentTheme = theme.now()
+        val power = intensity.now()
         val dtSeconds = dt / 1000.0
         effects.step(dtSeconds)
         def emitAt(pitch: Int): (Double, Double) = (PracticeCanvas.keyCenter(pitch, cssWidth), PracticeCanvas.keyWidthPx(pitch, cssWidth))
         pendingStrikes.foreach { (pitch, track) =>
           val (cx, kw) = emitAt(pitch)
-          effects.strike(currentTheme, cx, PracticeCanvas.LaneHeight.toDouble, kw, track)
+          effects.strike(currentTheme, cx, PracticeCanvas.LaneHeight.toDouble, kw, track, power)
         }
         pendingStrikes = Vector.empty
         litTrack.foreach { (pitch, track) =>
           val (cx, kw) = emitAt(pitch)
-          effects.sustain(currentTheme, cx, PracticeCanvas.LaneHeight.toDouble, kw, track, dtSeconds)
+          effects.sustain(currentTheme, cx, PracticeCanvas.LaneHeight.toDouble, kw, track, dtSeconds, power)
         }
         val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, litTrack, wrong.keySet, waitingFor, currentTheme, repeats)
-        PracticeCanvas.draw(ctx, cssWidth, frameData)
-        EffectLayer.draw(ctx, effects.particles, currentTheme)
+        PracticeCanvas.draw(ctx, cssWidth, frameData, EffectLayer.drawTall(_, effects.particles, currentTheme))
+        EffectLayer.drawFlashes(ctx, effects.particles, currentTheme)
         val _ = dom.window.requestAnimationFrame(loopFrame)
       }
 
@@ -316,6 +327,35 @@ object PracticeApp {
             value <-- theme.signal.map(_.toString)
           )
         ),
+        label(
+          marginLeft := "8px",
+          "Strength: ",
+          select(
+            inContext { el =>
+              onChange.mapToValue --> { v =>
+                el.ref.blur()
+                intensity.set(EffectIntensity.parse(Some(v)))
+              }
+            },
+            EffectIntensity.values.toSeq.map(i => option(value := i.toString, i.toString)),
+            value <-- intensity.signal.map(_.toString)
+          )
+        ),
+        label(
+          marginLeft := "16px",
+          "Loop start: ",
+          select(
+            inContext { el =>
+              onChange.mapToValue --> { v =>
+                el.ref.blur()
+                loopStart.set(if (v == LoopStart.WaitForKey.toString) LoopStart.WaitForKey else LoopStart.Auto)
+              }
+            },
+            option(value := LoopStart.Auto.toString, "Right away"),
+            option(value := LoopStart.WaitForKey.toString, "Wait for a key"),
+            value <-- loopStart.signal.map(_.toString)
+          )
+        ),
         button(
           tpe := "button",
           marginLeft := "16px",
@@ -338,6 +378,7 @@ object PracticeApp {
           marginLeft := "16px",
           child.text <-- progress.signal.map((done, total) => if (total == 0) "Nothing to practise" else s"Chord $done / $total")
         ),
+        span(marginLeft := "16px", fontWeight := "bold", child.text <-- holding.signal.map(h => if (h) "Play any key to start" else "")),
         span(marginLeft := "16px", color := "#666", child.text <-- wake.awake.map(a => if (a) "Screen kept awake" else ""))
       ),
       strip.element,

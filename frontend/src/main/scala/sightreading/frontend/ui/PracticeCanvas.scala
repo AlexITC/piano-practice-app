@@ -29,7 +29,7 @@ object PracticeCanvas {
     val (r, g, b) = channels(hex)
     val (r2, g2, b2) = channels(other)
     def part(a: Int, c: Int): Int = math.round(a + (c - a) * t).toInt
-    s"rgb(${part(r, r2)},${part(g, g2)},${part(b, b2)})"
+    f"#${part(r, r2)}%02x${part(g, g2)}%02x${part(b, b2)}%02x"
   }
 
   private val keys = KeyboardLayout.keys(Range)
@@ -51,9 +51,10 @@ object PracticeCanvas {
       repeats: Repeats
   )
 
-  def draw(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame): Unit = {
+  /** `underNotes` paints the tall effects after the lane background but before the notes, so they never hide a note. */
+  def draw(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, underNotes: dom.CanvasRenderingContext2D => Unit): Unit = {
     ctx.clearRect(0, 0, width, TotalHeight)
-    drawLane(ctx, width, f)
+    drawLane(ctx, width, f, underNotes)
     drawKeyboard(ctx, width, f)
   }
 
@@ -63,7 +64,7 @@ object PracticeCanvas {
   private def x(k: KeyboardLayout.Key, width: Double): Double = KeyboardLayout.leftPercent(k, whiteCount) / 100 * width
   private def w(k: KeyboardLayout.Key, width: Double): Double = KeyboardLayout.widthPercent(k, whiteCount) / 100 * width
 
-  private def drawLane(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame): Unit = {
+  private def drawLane(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, underNotes: dom.CanvasRenderingContext2D => Unit): Unit = {
     val pxPerTick = f.pxPerBeat.toDouble / f.song.beatTicks
     def y(tick: Double): Double = LaneHeight - (tick - f.position) * pxPerTick
     ctx.save()
@@ -85,6 +86,7 @@ object PracticeCanvas {
     ctx.fillStyle = "rgba(255,255,255,0.04)"
     keys.filter(_.isBlack).foreach(k => ctx.fillRect(x(k, width), 0, w(k, width), LaneHeight))
     drawBeams(ctx, width, f)
+    underNotes(ctx)
     val glow = f.theme != EffectTheme.Plain
     f.song.tracks.filter(t => f.shown(t.index)).foreach { t =>
       ctx.fillStyle = color(t.index)
@@ -127,11 +129,11 @@ object PracticeCanvas {
   /** A light column above every key that is being played. */
   private def drawBeams(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame): Unit =
     if (f.theme == EffectTheme.Neon || f.theme == EffectTheme.Sparks) {
-      val beam = 150.0
+      val beam = 120.0
       f.litTrack.foreach { (pitch, track) =>
         keyByPitch.get(pitch).foreach { k =>
           val g = ctx.createLinearGradient(0, LaneHeight, 0, LaneHeight - beam)
-          g.addColorStop(0, rgba(color(track), 0.5))
+          g.addColorStop(0, rgba(color(track), 0.75))
           g.addColorStop(1, rgba(color(track), 0))
           ctx.fillStyle = g
           ctx.fillRect(x(k, width), LaneHeight - beam, w(k, width), beam)
