@@ -364,20 +364,29 @@ object PracticeApp {
         val _ = dom.window.requestAnimationFrame(loopFrame)
       }
 
-    // Space pauses and resumes, except while a field or list has the keyboard.
-    val onSpace: js.Function1[dom.KeyboardEvent, Unit] = { ev =>
+    // Space pauses and resumes; Left and Right move a beat (a bar with Shift), Home goes to the loop start. None of
+    // it applies while a field, list or slider has the keyboard.
+    val onKey: js.Function1[dom.KeyboardEvent, Unit] = { ev =>
       val typing = ev.target match {
-        case i: dom.HTMLInputElement => i.`type` == "text" || i.`type` == "file"
+        case i: dom.HTMLInputElement => i.`type` == "text" || i.`type` == "file" || i.`type` == "range"
         case _: dom.HTMLSelectElement | _: dom.HTMLTextAreaElement => true
         case _ => false
       }
-      if (ev.code == "Space" && !ev.repeat && !typing) {
-        ev.preventDefault()
-        dom.document.activeElement match {
-          case b: dom.HTMLButtonElement => b.blur() // otherwise releasing the key would also press the button
-          case _ => ()
+      if (!typing && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        val step = (if (ev.shiftKey) song.barTicks else song.beatTicks).toDouble
+        ev.code match {
+          case "Space" if !ev.repeat =>
+            ev.preventDefault()
+            dom.document.activeElement match {
+              case b: dom.HTMLButtonElement => b.blur() // otherwise releasing the key would also press the button
+              case _ => ()
+            }
+            togglePause()
+          case "ArrowLeft"  => ev.preventDefault(); seekTo(practice.position - step)
+          case "ArrowRight" => ev.preventDefault(); seekTo(practice.position + step)
+          case "Home"       => ev.preventDefault(); seekTo(loop.now().start.toDouble)
+          case _            => ()
         }
-        togglePause()
       }
     }
 
@@ -385,11 +394,11 @@ object PracticeApp {
       midi.events --> Observer[NoteEvent](onNote),
       state.changes.debounce(300) --> Observer[SessionState](writeUrl),
       onMountCallback { _ =>
-        dom.window.addEventListener("keydown", onSpace)
+        dom.window.addEventListener("keydown", onKey)
         val _ = dom.window.requestAnimationFrame(loopFrame)
       },
       onUnmountCallback { _ =>
-        dom.window.removeEventListener("keydown", onSpace)
+        dom.window.removeEventListener("keydown", onKey)
         running = false
         wake.dispose()
       },
@@ -512,6 +521,7 @@ object PracticeApp {
     div(
       marginTop := "12px",
       button(tpe := "button", child.text <-- paused.signal.map(p => if (p) "Play (Space)" else "Pause (Space)"), onClick --> { _ => toggle() }),
+      span(marginLeft := "8px", color := "#666", "◀ ▶ seek a beat, Shift a bar"),
       label(
         marginLeft := "16px",
         "Mode: ",
