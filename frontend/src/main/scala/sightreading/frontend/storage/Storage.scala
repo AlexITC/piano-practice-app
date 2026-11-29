@@ -20,4 +20,9 @@ object Storage {
     guarded(dom.window.localStorage.setItem(key, value))
     ()
   }
+
+  def remove(key: String): Unit = {
+    guarded(dom.window.localStorage.removeItem(key))
+    ()
+  }
 }

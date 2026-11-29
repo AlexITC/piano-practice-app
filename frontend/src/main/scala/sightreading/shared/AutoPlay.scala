@@ -52,6 +52,9 @@ object LibraryScan {
 
   def title(midiName: String): String = split(midiName)._1
 
+  /** The file next to a song that keeps its practice settings. */
+  def settingsName(midiName: String): String = s"${title(midiName)}.settings.json"
+
   def scan(names: Seq[String]): Vector[LibraryItem] = {
     val safe = names.filter(isSafeName)
     val covers = safe.flatMap { n =>

@@ -30,7 +30,7 @@ Live site: <https://alexitc.github.io/piano-practice-app/>
 - Easy mode: one note of a chord is enough to move on (wrong notes still do not). The controls share a few lines above the piano, and the pages have no big title, so the keyboard stays in view.
 - Loop start: right away, or hold until you play a key.
 - Effects: Plain, Neon, Sparks, Flames, Fireworks, Ripple, Lightning, Confetti, with a strength setting. Fast repeats of one pitch alternate in tone and show a `×N` badge; notes on black keys are darker with an outline.
-- Settings are kept in the URL (`bpm`, `zoom`, `from`/`to`, `tracks`, `fx`, `level`, `start`, `easy`), so a link reproduces them; "Reset to defaults" clears them.
+- Settings are kept in the URL (`bpm`, `zoom`, `from`/`to`, `tracks`, `fx`, `level`, `start`, `easy`), so a link reproduces them; "Reset to defaults" clears them. They are also remembered per song in the browser (by file content, so a renamed or re-dropped file finds them), and a library song can keep a `<title>.settings.json` in its folder (use "Save settings in the folder", Chrome or Edge). A link with settings wins over the remembered ones. Loop drags on the strip snap to whole bars (hold Shift for beats), and each loop end has -1/+1 bar buttons.
 - Keeps the screen awake while you play (released after a minute without keys).
 
 ### Song library
