@@ -28,7 +28,7 @@ class MidiTextSuite extends munit.FunSuite {
 
   test("denied, failed and unsupported mention the on-screen keyboard") {
     val denied = MidiText.message(MidiStatus.Denied, Nil, None)
-    assert(denied.contains("denied") && denied.contains("site settings") && denied.contains("on-screen keyboard"))
+    assert(denied.contains("denied") && denied.contains("try again") && denied.contains("site settings") && denied.contains("on-screen keyboard"))
     assertEquals(
       MidiText.message(MidiStatus.Failed("AbortError"), Nil, None),
       "Couldn't start MIDI. The on-screen keyboard still works."
@@ -60,5 +60,15 @@ class MidiTextSuite extends munit.FunSuite {
     assert(!MidiText.showRetry(MidiStatus.Unsupported))
     assert(!MidiText.showRetry(MidiStatus.NoDevices))
     assert(!MidiText.showRetry(MidiStatus.Ready))
+  }
+
+  test("Firefox gets its own waiting text and may retry while waiting") {
+    val waiting = MidiText.message(MidiStatus.Requesting, Nil, None, firefox = true)
+    assert(waiting.contains("add-on") && waiting.contains("Try again"))
+    assert(MidiText.showRetry(MidiStatus.Requesting, firefox = true))
+    assert(MidiText.showRetry(MidiStatus.Idle, firefox = true))
+    assert(!MidiText.showRetry(MidiStatus.Ready, firefox = true))
+    assert(MidiText.isFirefox("Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0"))
+    assert(!MidiText.isFirefox("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"))
   }
 }
