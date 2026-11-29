@@ -29,6 +29,7 @@ final class Synth {
   // browser or OS suspensions, so the UI never has to guess.
   private val runningVar = Var(false)
   val isRunning: Signal[Boolean] = runningVar.signal
+  def running: Boolean = runningVar.now()
 
   /** True when the browser has Web Audio at all. */
   val isAvailable: Boolean = js.typeOf(js.Dynamic.global.AudioContext) != "undefined"
