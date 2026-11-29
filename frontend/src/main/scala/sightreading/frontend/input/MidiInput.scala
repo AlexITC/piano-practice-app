@@ -39,15 +39,19 @@ final class MidiInput extends NoteInput {
   /** Pitches currently held on the device, for lighting the keys. */
   val pitches: Signal[Set[Int]] = heldVar.signal
 
-  /** Ask the browser for MIDI access. Idempotent while granted or pending; after a denial or failure it asks again. */
-  def connect(): Unit =
-    if (access.isEmpty && statusVar.now() != MidiStatus.Requesting) {
+  /**
+   * Ask the browser for MIDI access. Idempotent while granted or pending; after a denial or failure it asks again.
+   * `retry` asks again even while pending, for a prompt the browser never showed or the learner dismissed.
+   */
+  def connect(retry: Boolean = false): Unit =
+    if (access.isEmpty && (retry || statusVar.now() != MidiStatus.Requesting)) {
       WebMidi.request() match {
         case None => statusVar.set(MidiStatus.Unsupported)
         case Some(promise) =>
           statusVar.set(MidiStatus.Requesting)
           promise.toFuture.onComplete {
             case _ if disposed => ()
+            case Success(_) if access.isDefined => () // an earlier request got there first
             case Success(granted) =>
               access = Some(granted)
               WebMidi.onStateChange(granted, Some(() => refresh()))

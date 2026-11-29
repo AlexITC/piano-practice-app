@@ -106,7 +106,7 @@ frontend/src/test/scala/    munit tests for the pure logic
 
 ## Known limitations
 
-- Web MIDI works in Chrome/Edge (and Firefox), not Safari, and needs HTTPS or localhost.
+- Web MIDI works in Chrome, Edge and Firefox, not Safari, and needs HTTPS or localhost. Firefox only asks to add its small MIDI add-on while a piano is plugged in and switched on; with none present it refuses, and "Try again" asks once the piano is there.
 - Browsers only start audio after a user click; the app shows "Click anywhere to enable sound" until then.
 - The layout is fixed-width and needs a screen at least 1024 px wide; narrower windows show a message instead of the app.
 - The site is deployed to GitHub Pages from `main` (`.github/workflows/pages.yml`); the build uses `fastLinkJS` (a production build would use `fullLinkJS`).

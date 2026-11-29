@@ -1,6 +1,7 @@
 package sightreading.frontend.ui
 
 import com.raquo.laminar.api.L.*
+import org.scalajs.dom
 
 import sightreading.frontend.input.MidiInput
 import sightreading.shared.MidiText
@@ -8,7 +9,8 @@ import sightreading.shared.MidiText
 object MidiControls {
 
   /** Status line, a "Try again" button after a denial, and a device picker for several devices. Connects on mount. The virtual keyboard works whatever happens here. */
-  def apply(midi: MidiInput, keyboardFallback: Boolean = true): HtmlElement =
+  def apply(midi: MidiInput, keyboardFallback: Boolean = true): HtmlElement = {
+    val firefox = MidiText.isFirefox(dom.window.navigator.userAgent)
     div(
       marginTop := "12px",
       midi.bindings,
@@ -16,8 +18,8 @@ object MidiControls {
       button(
         tpe := "button",
         "Try again",
-        display <-- midi.status.map(st => if (MidiText.showRetry(st)) "inline-block" else "none"),
-        onClick --> { _ => midi.connect() }
+        display <-- midi.status.map(st => if (MidiText.showRetry(st, firefox)) "inline-block" else "none"),
+        onClick --> { _ => midi.connect(retry = true) }
       ),
       label(
         display <-- midi.devices.map(d => if (MidiText.showPicker(d)) "inline-block" else "none"),
@@ -42,7 +44,8 @@ object MidiControls {
         color := "#666",
         role := "status",
         aria.live := "polite",
-        child.text <-- midi.status.combineWith(midi.devices, midi.selected).map((st, d, sel) => MidiText.message(st, d, sel, keyboardFallback))
+        child.text <-- midi.status.combineWith(midi.devices, midi.selected).map((st, d, sel) => MidiText.message(st, d, sel, keyboardFallback, firefox))
       )
     )
+  }
 }
