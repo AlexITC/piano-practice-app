@@ -120,7 +120,7 @@ object App {
           // A release from an input that is no longer the active one must not touch the score.
           if (source == mode.now()) score.update(_.release(pitch, source))
       },
-      h1("Sight-Reading Trainer"),
+      h1(cls := "sr-only", "Sight-Reading Trainer"),
       SettingsPanel(settings, applySettings, language, applyLanguage),
       p(
         "Played: ",

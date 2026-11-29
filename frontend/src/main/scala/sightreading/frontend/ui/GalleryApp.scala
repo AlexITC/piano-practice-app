@@ -65,7 +65,7 @@ object GalleryApp {
     div(
       cls := "gallery",
       onMountCallback(_ => start()),
-      h1("Songs"),
+      h1(cls := "sr-only", "Songs"),
       child <-- view.signal.map {
         case View.Loading     => p("Loading...")
         case View.Unsupported => p("This page needs Chrome or Edge to read a folder from your computer.")

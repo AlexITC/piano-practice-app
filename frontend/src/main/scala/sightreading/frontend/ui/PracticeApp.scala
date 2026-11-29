@@ -63,9 +63,12 @@ object PracticeApp {
 
     div(
       cls := "layout",
-      onMountCallback(_ => songName.foreach(start)),
-      h1(songName.fold("Practice from a MIDI file")(n => s"Practice: ${LibraryScan.title(n)}")),
-      songName.fold[Modifier[HtmlElement]](emptyMod)(_ => p(a(href := "gallery.html", "Back to the library"))),
+      onMountCallback { _ =>
+        // The song's name sits in the page's navigation line, where the page title would take a line of its own.
+        songName.foreach(n => Option(dom.document.getElementById("page-title")).foreach(_.textContent = LibraryScan.title(n)))
+        songName.foreach(start)
+      },
+      h1(cls := "sr-only", songName.fold("Practice from a MIDI file")(n => s"Practice: ${LibraryScan.title(n)}")),
       child <-- song.signal.combineWith(needAccess.signal).map {
         case (Some(s), _) => session(s, songName, midi, synth)
         case (None, Some(h)) =>
@@ -408,6 +411,11 @@ object PracticeApp {
       transport(song, listening, paused, () => togglePause(), m => { listening.set(m); paused.set(false); restart(true) }, () => setLoopStartHere(), () => setLoopEndHere(), t => seekTo(t.toDouble)),
       div(
         marginTop := "12px",
+        display.flex,
+        flexWrap.wrap,
+        alignItems.center,
+        columnGap := "16px",
+        rowGap := "8px",
         label(
           "Tempo: ",
           slider(SessionParams.MinBpm, SessionParams.MaxBpm, bpm.signal, v => bpm.set(v)),
@@ -415,7 +423,6 @@ object PracticeApp {
           child.text <-- bpm.signal.map(b => s"$b bpm")
         ),
         label(
-          marginLeft := "16px",
           input(
             tpe := "checkbox",
             checked <-- easy.signal,
@@ -431,22 +438,14 @@ object PracticeApp {
         ),
         button(
           tpe := "button",
-          marginLeft := "16px",
           "Restart",
           onClick --> { _ => restart(true) }
-        )
-      ),
-      detailsTag(
-        marginTop := "12px",
-        summaryTag("More options"),
-        div(
-          marginTop := "8px",
+        ),
         label(
           "Zoom: ",
           slider(SessionParams.MinZoom, SessionParams.MaxZoom, zoom.signal, v => zoom.set(v))
         ),
         label(
-          marginLeft := "16px",
           "Effects: ",
           select(
             inContext { el =>
@@ -460,7 +459,6 @@ object PracticeApp {
           )
         ),
         label(
-          marginLeft := "8px",
           "Strength: ",
           select(
             inContext { el =>
@@ -474,7 +472,6 @@ object PracticeApp {
           )
         ),
         label(
-          marginLeft := "16px",
           "Loop start: ",
           select(
             inContext { el =>
@@ -490,10 +487,8 @@ object PracticeApp {
         ),
         button(
           tpe := "button",
-          marginLeft := "16px",
           "Reset to defaults",
           onClick --> { _ => resetToDefaults() }
-        )
         )
       ),
       loopEditor(song, loop, bpm, applyLoop, stepLoop),
