@@ -74,3 +74,17 @@ class LoopAndLibrarySuite extends munit.FunSuite {
     assert(LibraryScan.isSafeName("Moonlight Sonata.mid"))
   }
 }
+
+class DefaultCoverSuite extends munit.FunSuite {
+  test("the default cover is an SVG data URI, the same for one title, and has no markup from the title") {
+    val uri = DefaultCover.dataUri("Moon <script>")
+    assert(uri.startsWith("data:image/svg+xml,<svg"))
+    assertEquals(uri, DefaultCover.dataUri("Moon <script>"))
+    assert(!uri.contains("script"))
+    assert(!uri.contains("#"), "a raw # would end the data URI")
+  }
+
+  test("titles get different tints") {
+    assert(Set("a", "b", "c", "d", "e", "f", "g").map(DefaultCover.svg).size > 1)
+  }
+}
