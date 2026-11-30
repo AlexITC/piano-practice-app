@@ -37,12 +37,12 @@ object WakeLockPolicy {
 
 final case class LibraryItem(title: String, midi: String, cover: Option[String])
 
-/** What the library folder looks like: `Name.mid`, with `Name.jpg` (or png, jpeg, webp) as its cover. Pure. */
+/** What the library folder looks like: `Name.mid` (or `.musicxml`, `.mxl`), with `Name.jpg` (or png, jpeg, webp) as its cover. Pure. */
 object LibraryScan {
 
   val MaxItems = 200
   val MaxNameLength = 200
-  private val midiExtensions = Set("mid", "midi")
+  private val midiExtensions = Set("mid", "midi", "musicxml", "mxl")
   private val coverExtensions = List("jpg", "jpeg", "png", "webp")
 
   /** A plain file name, never a path: it ends up in a URL and in `getFileHandle`. */
