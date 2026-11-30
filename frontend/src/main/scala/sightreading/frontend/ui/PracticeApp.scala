@@ -11,11 +11,11 @@ import com.raquo.laminar.nodes.ReactiveHtmlElement
 import org.scalajs.dom
 
 import sightreading.frontend.audio.Synth
-import sightreading.frontend.library.SongStore
+import sightreading.frontend.library.{SongFile, SongStore}
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, Gesture, InputMode, LibraryScan, LoopRange, LoopStart, MidiFile, MidiWriter, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, Take, TakeEvent, TrackMode}
+import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, Gesture, InputMode, LibraryScan, LoopRange, LoopStart, MidiWriter, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, Take, TakeEvent, TrackMode}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -49,7 +49,7 @@ object PracticeApp {
     def accept(blob: dom.Blob, name: String, folder: Option[Library.Handle]): Unit =
       blob.arrayBuffer().toFuture.onComplete {
         case Success(buffer) =>
-          MidiFile.parse(new Int8Array(buffer).toArray) match {
+          SongFile.read(new Int8Array(buffer).toArray).foreach {
             case Right(s) =>
               SongStore
                 .hashOf(buffer)
@@ -69,7 +69,7 @@ object PracticeApp {
 
     // A file picked or dropped goes through the same size check.
     def receive(file: dom.File): Unit =
-      if (file.size > MidiFile.MaxBytes) error.set(Some(s"File is too large (limit ${MidiFile.MaxBytes / 1000} KB)"))
+      if (file.size > SongFile.MaxBytes) error.set(Some(s"File is too large (limit ${SongFile.MaxBytes / 1000} KB)"))
       else accept(file, file.name, None)
 
     // Dropping is only for choosing the first file: not with a library song, and not once a song is loaded. Whatever
@@ -138,10 +138,10 @@ object PracticeApp {
       borderRadius := "8px",
       border <-- dragging.map(d => if (d) "2px dashed #2f80ed" else "2px dashed #bbb"),
       backgroundColor <-- dragging.map(d => if (d) "#eaf2ff" else "transparent"),
-      p(marginTop := "0", "Drop a MIDI file here, or choose one from your computer."),
+      p(marginTop := "0", "Drop a MIDI or MusicXML file here, or choose one from your computer."),
       input(
         tpe := "file",
-        accept := ".mid,.midi,audio/midi",
+        accept := ".mid,.midi,.musicxml,.mxl,.xml,audio/midi",
         inContext { el =>
           onChange --> { _ => Option(el.ref.files.item(0)).foreach(onFile) }
         }

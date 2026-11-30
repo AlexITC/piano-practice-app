@@ -72,6 +72,7 @@ class LoopAndLibrarySuite extends munit.FunSuite {
     assert(!LibraryScan.isSafeName("a\\b.mid"))
     assert(!LibraryScan.isSafeName(".."))
     assert(LibraryScan.isSafeName("Moonlight Sonata.mid"))
+    assertEquals(LibraryScan.scan(Seq("a.musicxml", "b.MXL", "c.xml")).map(_.midi), Vector("a.musicxml", "b.MXL"))
   }
 }
 

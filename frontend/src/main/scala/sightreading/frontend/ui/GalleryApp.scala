@@ -71,7 +71,7 @@ object GalleryApp {
         case View.Unsupported => p("This page needs Chrome or Edge to read a folder from your computer.")
         case View.NeedFolder =>
           div(
-            p("Choose the folder with your MIDI files. Each song.mid can have a cover next to it, called song.jpg (or png, webp)."),
+            p("Choose the folder with your MIDI or MusicXML files (.mid, .musicxml, .mxl). Each song can have a cover next to it, called song.jpg (or png, webp)."),
             button(tpe := "button", "Choose folder", onClick --> { _ => chooseFolder() })
           )
         case View.NeedAccess(h) =>
@@ -97,7 +97,7 @@ object GalleryApp {
         case View.Ready(items) =>
           div(
             p(
-              if (items.isEmpty) "No .mid files in this folder. " else "",
+              if (items.isEmpty) "No song files in this folder. " else "",
               button(tpe := "button", "Change folder", onClick --> { _ => chooseFolder() })
             ),
             div(cls := "cards", items.map(card(_, covers.signal)))
