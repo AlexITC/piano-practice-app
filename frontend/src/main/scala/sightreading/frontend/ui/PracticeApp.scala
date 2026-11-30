@@ -3,7 +3,7 @@ package sightreading.frontend.ui
 import scala.concurrent.Future
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.scalajs.js
-import scala.scalajs.js.typedarray.Int8Array
+import scala.scalajs.js.typedarray.{Int8Array, byteArray2Int8Array}
 import scala.util.{Failure, Success, Try}
 
 import com.raquo.laminar.api.L.*
@@ -15,7 +15,7 @@ import sightreading.frontend.library.SongStore
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, Gesture, InputMode, LibraryScan, LoopRange, LoopStart, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, TrackMode}
+import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, Gesture, InputMode, LibraryScan, LoopRange, LoopStart, MidiFile, MidiWriter, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, Take, TakeEvent, TrackMode}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -24,6 +24,12 @@ object PracticeApp {
   private val NoticeMs = 3500.0
   private val LeadBeats = 2
   private val MaxFrameMs = 100.0
+
+  /** A recording kept for a while: shown in the list, played back, or downloaded from its `url`. */
+  private final case class TakeEntry(number: Int, take: Take, name: String, url: String)
+
+  /** A take being played back: what is still to sound, and when it began. */
+  private final case class Replaying(number: Int, pending: List[TakeEvent], startedAt: Double)
 
   def apply(): HtmlElement = {
     val songName = Option(new dom.URLSearchParams(dom.window.location.search).get("song")).filter(LibraryScan.isSafeName)
@@ -269,15 +275,95 @@ object PracticeApp {
       case None    => say(none)
     }
 
+    // Recording from the piano. A take starts at the first key played and leaves out the control keys.
+    val ignored = if (controlKeys) ControlKeys.Zone else Set.empty[Int]
+    var recorder = Option.empty[Recorder]
+    val recording = Var(false)
+    val takes = Var(Vector.empty[TakeEntry])
+    var takeCount = 0
+    // A take heard again. Practice is held where it is while it plays, so stopping it leaves the loop, position and
+    // pause exactly as they were.
+    var replay = Option.empty[Replaying]
+    val replayNumber = Var(Option.empty[Int])
+    var replayHeld = Set.empty[Int]
+    // What is shown over the piano while recording or playing back.
+    val banner = Var("")
+
+    def stopReplay(): Unit = if (replay.isDefined) {
+      replayHeld.foreach(synth.noteOff)
+      replayHeld = Set.empty
+      replay = None
+      replayNumber.set(None)
+    }
+
+    def startReplay(e: TakeEntry): Unit = {
+      stopReplay()
+      synth.allOff()
+      replay = Some(Replaying(e.number, e.take.events.toList, dom.window.performance.now()))
+      replayNumber.set(Some(e.number))
+    }
+
+    def toggleReplay(e: TakeEntry): Unit = if (replay.exists(_.number == e.number)) stopReplay() else startReplay(e)
+
+    def startRecording(): Unit = {
+      stopReplay()
+      recorder = Some(Recorder(ignored))
+      recording.set(true)
+    }
+
+    def stopRecording(): Unit = recorder.foreach { r =>
+      recorder = None
+      recording.set(false)
+      r.finish(dom.window.performance.now()) match {
+        case Some(take) =>
+          takeCount += 1
+          val d = new js.Date()
+          val name = Take.fileName(d.getFullYear().toInt, d.getMonth().toInt + 1, d.getDate().toInt, d.getHours().toInt, d.getMinutes().toInt, d.getSeconds().toInt)
+          val file = MidiWriter.write(take, bpm.now(), song.beatsPerBar, song.beatTicks)
+          val url = dom.URL.createObjectURL(new dom.Blob(js.Array[dom.BlobPart](byteArray2Int8Array(file)), js.Dynamic.literal(`type` = "audio/midi").asInstanceOf[dom.BlobPropertyBag]))
+          val all = takes.now() :+ TakeEntry(takeCount, take, name, url)
+          all.dropRight(Take.Kept).foreach(e => dom.URL.revokeObjectURL(e.url))
+          takes.set(all.takeRight(Take.Kept))
+          say(s"Saved take $takeCount, ${Take.formatLength(take.lengthMs)}")
+        case None => say("Nothing was recorded")
+      }
+    }
+
+    def toggleRecording(): Unit = if (recorder.isDefined) stopRecording() else startRecording()
+
+    // Called every frame: sounds what a playing take is due, and keeps the banner's text current.
+    def tickTakes(): Unit = {
+      val now = dom.window.performance.now()
+      if (recorder.exists(_.isFull)) stopRecording()
+      replay.foreach { r =>
+        val (due, rest) = r.pending.span(_.ms <= now - r.startedAt)
+        due.foreach(_.played match {
+          case Played.NoteOn(p, _) => replayHeld += p; synth.noteOn(p, InputMode.Midi)
+          case Played.NoteOff(p)   => replayHeld -= p; synth.noteOff(p)
+          case Played.Pedal(_)     => ()
+        })
+        if (rest.isEmpty) stopReplay() else replay = Some(r.copy(pending = rest))
+      }
+      val text = (recorder, replay) match {
+        case (Some(r), _) => r.startedAt.fold("Recording: play something")(_ => s"Recording ${Take.formatLength(r.elapsed(now))}")
+        case (_, Some(r)) => s"Playing take ${r.number}: press any key to stop"
+        case _            => ""
+      }
+      if (banner.now() != text) banner.set(text)
+    }
+
     def runGesture(g: Gesture): Unit = g match {
       case Gesture.Restart  => restart(true); say(s"Restarted: ${Bars.describe(loop.now().start, loop.now().end, song)}")
       case Gesture.Previous => moveLoop(LoopRange.neighbour(loop.now(), -1, song), "No earlier section")
       case Gesture.Next     => moveLoop(LoopRange.neighbour(loop.now(), 1, song), "No later section")
       case Gesture.Half     => moveLoop(LoopRange.half(loop.now(), song), "The loop is already as short as it gets")
       case Gesture.Double   => moveLoop(LoopRange.doubled(loop.now(), song), "The loop already covers all it can")
+      case Gesture.Record   => toggleRecording()
     }
 
     def onNote(ev: NoteEvent): Unit = ev match {
+      // A key while a take plays only stops it: it is not heard as practice.
+      case NoteEvent.On(_) if replay.isDefined => stopReplay()
       case NoteEvent.On(pitch) if controlKeys && ControlKeys.Zone(pitch) =>
         // Never judged or sounded: these keys only form gestures, recognised in the frame loop once they settle.
         held += pitch
@@ -373,7 +459,7 @@ object PracticeApp {
         last = now
         clock = now
         val before = practice.position
-        practice = if (holding.now() || paused.now() || scrubbing) practice else practice.advance(dt * bpm.now() * song.ppq / 60000.0)
+        practice = if (holding.now() || paused.now() || scrubbing || replay.isDefined) practice else practice.advance(dt * bpm.now() * song.ppq / 60000.0)
         val after = practice.position
         val waiting = practice.current.exists(c => after >= c.tick)
         AutoPlay.events(autoNotes, before, after).foreach {
@@ -394,6 +480,7 @@ object PracticeApp {
         val (settled, gesture) = detector.poll(now)
         detector = settled
         gesture.foreach(runGesture)
+        tickTakes()
         if (noticeUntil != 0.0 && now > noticeUntil) {
           notice.set("")
           noticeUntil = 0.0
@@ -417,8 +504,8 @@ object PracticeApp {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
         val waitingFor = practice.current.filter(c => after >= c.tick).fold(Set.empty[Int])(_.pitches -- practice.hits)
         val autoLit = if (waiting) Map.empty[Int, Int] else AutoPlay.sounding(autoNotes, after)
-        val litTrack = userTracks.filter((pitch, _) => held(pitch)) ++ autoLit
-        val lit = held ++ autoLit.keys
+        val litTrack = userTracks.filter((pitch, _) => held(pitch)) ++ autoLit ++ replayHeld.map(_ -> 0)
+        val lit = held ++ autoLit.keys ++ replayHeld
         val currentTheme = theme.now()
         val power = intensity.now()
         val dtSeconds = dt / 1000.0
@@ -480,16 +567,36 @@ object PracticeApp {
       }
     }
 
+    // Anything the learner presses while a take plays ends it; the list's own buttons manage playback themselves.
+    def inTakes(target: dom.EventTarget): Boolean = target match {
+      case e: dom.Element => e.closest(".takes") != null
+      case _              => false
+    }
+    val stopOnPointer: js.Function1[dom.Event, Unit] = ev => if (replay.isDefined && !inTakes(ev.target)) stopReplay()
+    val stopOnKey: js.Function1[dom.KeyboardEvent, Unit] = ev =>
+      if (replay.isDefined && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        stopReplay()
+        ev.preventDefault()
+        ev.stopImmediatePropagation() // the key that stops a take is not also Space, a seek or a typed letter
+      }
+
     div(
       midi.events --> Observer[NoteEvent](onNote),
+      midi.played --> Observer[Played](p => recorder = recorder.map(_.add(p, dom.window.performance.now()))),
       state.changes.debounce(300) --> Observer[SessionState](writeUrl),
       state.changes.debounce(500) --> Observer[SessionState](s => store.foreach(_.save(savedText(s)))),
       onMountCallback { _ =>
         dom.window.addEventListener("keydown", onKey)
+        dom.window.addEventListener("keydown", stopOnKey, true)
+        dom.window.addEventListener("pointerdown", stopOnPointer, true)
         val _ = dom.window.requestAnimationFrame(loopFrame)
       },
       onUnmountCallback { _ =>
         dom.window.removeEventListener("keydown", onKey)
+        dom.window.removeEventListener("keydown", stopOnKey, true)
+        dom.window.removeEventListener("pointerdown", stopOnPointer, true)
+        stopReplay()
+        takes.now().foreach(e => dom.URL.revokeObjectURL(e.url))
         running = false
         ticker.foreach(_.terminate())
         wake.dispose()
@@ -582,6 +689,12 @@ object PracticeApp {
           child.text <-- shortcutsOpen.signal.map(o => if (o) "Hide piano shortcuts" else "Piano shortcuts"),
           onClick --> { _ => shortcutsOpen.update(!_) }
         ),
+        button(
+          tpe := "button",
+          child.text <-- recording.signal.map(r => if (r) "Stop recording" else "Record"),
+          title := "Record what you play on the piano (A7+B7+C8 starts and stops it)",
+          onClick --> { _ => toggleRecording() }
+        ),
         store.filter(_.folderOffered).toList.map { st =>
           button(
             tpe := "button",
@@ -592,6 +705,7 @@ object PracticeApp {
         }
       ),
       child.maybe <-- shortcutsOpen.signal.map(open => Option.when(open)(shortcutsPanel(controlKeys))),
+      child.maybe <-- takes.signal.map(t => Option.when(t.nonEmpty)(takesPanel(takes.signal, replayNumber.signal, recording.signal, toggleReplay))),
       loopEditor(song, loop, bpm, applyLoop, stepLoop),
       p(
         role := "status",
@@ -611,7 +725,24 @@ object PracticeApp {
       strip.element,
       SoundControls(synth),
       MidiControls(midi, keyboardFallback = false),
-      canvas
+      div(
+        styleProp("position") := "relative",
+        canvas,
+        div(
+          styleProp("position") := "absolute",
+          top := s"${PracticeCanvas.LaneHeight + 8}px",
+          left := "50%",
+          styleProp("transform") := "translateX(-50%)",
+          styleProp("pointer-events") := "none",
+          padding := "6px 16px",
+          borderRadius := "16px",
+          color := "#ffffff",
+          fontWeight := "bold",
+          display <-- banner.signal.map(t => if (t.isEmpty) "none" else "block"),
+          backgroundColor <-- recording.signal.map(r => if (r) "#d93025" else "#2f80ed"),
+          child.text <-- banner.signal
+        )
+      )
     )
   }
 
@@ -682,7 +813,7 @@ object PracticeApp {
       borderRadius := "6px",
       p(
         marginTop := "0",
-        "Press these keys together on the piano: they are its lowest keys (on an 88-key piano, A0 is the leftmost). ",
+        "Press these keys together on the piano: the first five are its lowest keys (on an 88-key piano, A0 is the leftmost) and Record uses its top ones. ",
         "Hold them for a moment, because the app waits to see which keys you mean. They never sound and are not judged."
       ),
       if (available) emptyNode else p(fontWeight := "bold", "This song uses those keys, so the shortcuts are off for it."),
@@ -700,6 +831,32 @@ object PracticeApp {
         }
       ),
       p(color := "#555", "On the computer: Space plays and pauses, the arrow keys seek a beat (Shift: a bar), Home goes to the loop start.")
+    )
+
+  /** The last recordings, newest first: length, listen, and the file to keep. */
+  private def takesPanel(takes: Signal[Vector[TakeEntry]], playing: Signal[Option[Int]], recording: Signal[Boolean], toggle: TakeEntry => Unit): HtmlElement =
+    div(
+      cls := "takes",
+      marginTop := "8px",
+      display.flex,
+      flexWrap.wrap,
+      alignItems.center,
+      styleProp("gap") := "8px 20px",
+      strong("Takes"),
+      children <-- takes.map(_.reverse).split(_.number) { (number, e, _) =>
+        span(
+          s"Take $number, ${Take.formatLength(e.take.lengthMs)} ",
+          button(
+            tpe := "button",
+            marginLeft := "4px",
+            child.text <-- playing.map(p => if (p.contains(number)) "Stop" else "Play"),
+            disabled <-- recording,
+            onClick --> { _ => toggle(e) }
+          ),
+          a(marginLeft := "8px", href := e.url, download := e.name, "Download")
+        )
+      },
+      span(color := "#666", s"The last ${Take.Kept} stay until you leave the page.")
     )
 
   /** A pair of buttons that move one end of the loop by a bar. */

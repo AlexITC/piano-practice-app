@@ -7,7 +7,7 @@ import scala.util.{Failure, Success}
 import com.raquo.laminar.api.L.*
 import org.scalajs.dom
 
-import sightreading.shared.{MidiDevice, MidiMessage, MidiStatus, PitchEvent}
+import sightreading.shared.{MidiDevice, MidiMessage, MidiStatus, Played, PitchEvent}
 
 /**
  * A real piano as a [[NoteInput]], over Web MIDI. Access is requested by [[connect]] (called on mount), the
@@ -17,6 +17,7 @@ import sightreading.shared.{MidiDevice, MidiMessage, MidiStatus, PitchEvent}
 final class MidiInput extends NoteInput {
 
   private val bus = new EventBus[NoteEvent]
+  private val playedBus = new EventBus[Played]
   private val statusVar = Var[MidiStatus](if (WebMidi.isSupported) MidiStatus.Idle else MidiStatus.Unsupported)
   private val devicesVar = Var(List.empty[MidiDevice])
   private val selectedVar = Var(Option.empty[String])
@@ -31,6 +32,9 @@ final class MidiInput extends NoteInput {
   private var disposed = false
 
   def events: EventStream[NoteEvent] = bus.events
+
+  /** What the player does, with key velocity and the sustain pedal, for recording. */
+  def played: EventStream[Played] = playedBus.events
 
   val status: Signal[MidiStatus] = statusVar.signal
   val devices: Signal[List[MidiDevice]] = devicesVar.signal
@@ -116,6 +120,7 @@ final class MidiInput extends NoteInput {
   private def onMessage(ev: WebMidi.MIDIMessageEvent): Unit = {
     // parse only looks at the first three bytes; don't copy a whole sysex dump.
     val bytes = (0 until math.min(ev.data.length, 3)).map(i => ev.data(i).toInt)
+    MidiMessage.played(bytes).foreach(playedBus.emit)
     MidiMessage.parse(bytes).foreach {
       case PitchEvent.On(p) =>
         heldVar.update(_ + p)
