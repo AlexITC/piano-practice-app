@@ -93,6 +93,9 @@ class ControlKeysSuite extends munit.FunSuite {
     assertEquals(recognise(Set(23, 24)), Some(Gesture.Next))
     assertEquals(recognise(Set(21, 22)), Some(Gesture.Half))
     assertEquals(recognise(Set(22, 23)), Some(Gesture.Double))
+    assertEquals(recognise(Set(105, 107, 108)), Some(Gesture.Record))
+    assertEquals(recognise(Set(105, 106, 107, 108)), None)
+    assertEquals(recognise(Set(21, 23, 105, 107, 108)), None) // low and high together mean nothing
     assertEquals(recognise(Set(21, 23, 24, 60, 64)), Some(Gesture.Restart))
     assertEquals(recognise(Set(21)), None)
     assertEquals(recognise(Set(21, 22, 23)), None)
@@ -143,5 +146,6 @@ class ControlKeysSuite extends munit.FunSuite {
     val svg = diagram(Gesture.Half)
     assertEquals("#2f80ed".r.findAllIn(svg).size, 2)
     assertEquals("#2f80ed".r.findAllIn(diagram(Gesture.Restart)).size, 3)
+    assert(diagram(Gesture.Record).contains(">C8<"))
   }
 }

@@ -28,6 +28,14 @@ class MidiMessageSuite extends munit.FunSuite {
     assertEquals(MidiMessage.parse(Seq(0x90, 127, 1)), Some(On(127)))
   }
 
+  test("played keeps the velocity and reads the sustain pedal") {
+    assertEquals(MidiMessage.played(Seq(0x90, 60, 100)), Some(Played.NoteOn(60, 100)))
+    assertEquals(MidiMessage.played(Seq(0x90, 60, 0)), Some(Played.NoteOff(60)))
+    assertEquals(MidiMessage.played(Seq(0xb0, 64, 127)), Some(Played.Pedal(true)))
+    assertEquals(MidiMessage.played(Seq(0xb3, 64, 63)), Some(Played.Pedal(false)))
+    assertEquals(MidiMessage.played(Seq(0xb0, 7, 100)), None) // another controller
+  }
+
   test("other messages are ignored") {
     assertEquals(MidiMessage.parse(Seq(0xb0, 64, 127)), None) // control change (sustain pedal)
     assertEquals(MidiMessage.parse(Seq(0xa0, 60, 50)), None) // polyphonic aftertouch
