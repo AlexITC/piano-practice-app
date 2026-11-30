@@ -164,3 +164,56 @@ class SavedSettingsSuite extends munit.FunSuite {
     assertEquals(LibraryScan.settingsName("Moonlight Sonata.mid"), "Moonlight Sonata.settings.json")
   }
 }
+
+class LoopStepsSuite extends munit.FunSuite {
+  // 4/4 at 480 ppq: a bar is 1920 ticks. 16 bars long.
+  private val bar = 1920
+  private val song = Song(480, Vector(SongTrack(0, "t", Vector(SongNote(60, 0, 16 * bar, 0)))), 120, 4, 480)
+  private def bars(a: Int, b: Int) = LoopRange((a - 1) * bar, b * bar)
+
+  test("a song opens on its first four bars, or whole when it is short") {
+    assertEquals(LoopRange.opening(song), bars(1, 4))
+    val short = Song(480, Vector(SongTrack(0, "t", Vector(SongNote(60, 0, 3 * bar, 0)))), 120, 4, 480)
+    assertEquals(LoopRange.opening(short), LoopRange.full(short))
+  }
+
+  test("neighbours keep the length and stop at the edges") {
+    assertEquals(LoopRange.neighbour(bars(1, 4), 1, song), Some(bars(5, 8)))
+    assertEquals(LoopRange.neighbour(bars(5, 8), -1, song), Some(bars(1, 4)))
+    assertEquals(LoopRange.neighbour(bars(1, 4), -1, song), None)
+    assertEquals(LoopRange.neighbour(bars(13, 16), 1, song), None)
+  }
+
+  test("half keeps the first half, in bars, then in beats") {
+    assertEquals(LoopRange.half(bars(9, 16), song), Some(bars(9, 12)))
+    assertEquals(LoopRange.half(bars(1, 4), song), Some(bars(1, 2)))
+    assertEquals(LoopRange.half(bars(1, 2), song), Some(LoopRange(0, bar)))
+    assertEquals(LoopRange.half(bars(1, 1), song), Some(LoopRange(0, 2 * 480)))
+    assertEquals(LoopRange.half(LoopRange(0, 480), song), None)
+  }
+
+  test("double grows to the aligned block, then forward when it is not aligned") {
+    assertEquals(LoopRange.doubled(bars(9, 12), song), Some(bars(9, 16)))
+    assertEquals(LoopRange.doubled(bars(9, 16), song), Some(bars(1, 16)))
+    assertEquals(LoopRange.doubled(bars(1, 16), song), None)
+    assertEquals(LoopRange.doubled(bars(5, 8), song), Some(bars(1, 8)))
+    assertEquals(LoopRange.doubled(bars(2, 3), song), Some(bars(2, 5))) // not on a multiple of 2 bars: grows forward
+    assertEquals(LoopRange.doubled(bars(13, 16), song), Some(bars(9, 16)))
+  }
+
+  test("the practice sequence: first four bars, next, double, double") {
+    val s1 = bars(1, 4)
+    val s2 = LoopRange.neighbour(s1, 1, song).get
+    assertEquals(s2, bars(5, 8))
+    val s3 = LoopRange.doubled(s2, song).get
+    assertEquals(s3, bars(1, 8))
+    assertEquals(LoopRange.doubled(s3, song), Some(bars(1, 16)))
+  }
+
+  test("a loop is described the way it is said") {
+    assertEquals(Bars.describe(0, 4 * bar, song), "bars 1 to 4")
+    assertEquals(Bars.describe(bar, 2 * bar, song), "bar 2")
+    assertEquals(Bars.describe(0, 480 + bar, song), "1.1 to 2.2")
+    assertEquals(Bars.describe(0, song.lengthTicks, song), "bars 1 to 16")
+  }
+}

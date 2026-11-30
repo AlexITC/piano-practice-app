@@ -85,16 +85,63 @@ class PracticeSuite extends munit.FunSuite {
 }
 
 class ControlKeysSuite extends munit.FunSuite {
-  test("the three lowest white keys together restart, two do not") {
-    assert(ControlKeys.isRestart(Set(21, 23, 24)))
-    assert(ControlKeys.isRestart(Set(21, 23, 24, 60)))
-    assert(!ControlKeys.isRestart(Set(21, 23)))
-    assert(!ControlKeys.isRestart(Set(23, 24, 60)))
+  import ControlKeys.*
+
+  test("each gesture is recognised by exactly its keys, and notes elsewhere do not matter") {
+    assertEquals(recognise(Set(21, 23, 24)), Some(Gesture.Restart))
+    assertEquals(recognise(Set(21, 23)), Some(Gesture.Previous))
+    assertEquals(recognise(Set(23, 24)), Some(Gesture.Next))
+    assertEquals(recognise(Set(21, 22)), Some(Gesture.Half))
+    assertEquals(recognise(Set(22, 23)), Some(Gesture.Double))
+    assertEquals(recognise(Set(21, 23, 24, 60, 64)), Some(Gesture.Restart))
+    assertEquals(recognise(Set(21)), None)
+    assertEquals(recognise(Set(21, 22, 23)), None)
+    assertEquals(recognise(Set(60, 64)), None)
+  }
+
+  test("no two gestures share the same keys") {
+    assertEquals(Gesture.values.map(keys).toSet.size, Gesture.values.length)
+  }
+
+  test("a bigger gesture wins: pressing the three keys never fires a pair on the way") {
+    var d = Detector()
+    var fired = Vector.empty[Gesture]
+    def poll(now: Double): Unit = { val (next, g) = d.poll(now); d = next; fired ++= g }
+    d = d.down(23, 0); poll(10)      // B0 alone
+    d = d.down(24, 40); poll(60)     // B0 + C1 would be Next, but the wait has not passed
+    d = d.down(21, 80); poll(100)    // all three
+    poll(200)
+    assertEquals(fired, Vector.empty[Gesture])
+    poll(240)
+    assertEquals(fired, Vector(Gesture.Restart))
+  }
+
+  test("a gesture fires once until every key is released") {
+    var d = Detector().down(21, 0).down(22, 5)
+    val (d1, first) = d.poll(200)
+    assertEquals(first, Some(Gesture.Half))
+    assertEquals(d1.poll(500)._2, None)
+    val (d2, none) = d1.up(22, 600).poll(900) // still holding A0: not a new gesture
+    assertEquals(none, None)
+    val reset = d2.up(21, 1000)
+    assertEquals(reset, Detector())
+    assertEquals(reset.down(23, 1100).down(24, 1110).poll(1300)._2, Some(Gesture.Next))
+  }
+
+  test("keys outside the zone are ignored by the detector") {
+    assertEquals(Detector().down(60, 0), Detector())
+    assertEquals(Detector().up(60, 0), Detector())
   }
 
   test("the keys are controls only when the song does not play them") {
     def song(pitch: Int) = Song(480, Vector(SongTrack(0, "t", Vector(SongNote(pitch, 0, 480, 0)))), 120, 4, 480)
-    assert(ControlKeys.available(song(60)))
-    assert(!ControlKeys.available(song(23)))
+    assert(available(song(60)))
+    Zone.foreach(p => assert(!available(song(p)), p))
+  }
+
+  test("each gesture has a picture with its keys highlighted") {
+    val svg = diagram(Gesture.Half)
+    assertEquals("#2f80ed".r.findAllIn(svg).size, 2)
+    assertEquals("#2f80ed".r.findAllIn(diagram(Gesture.Restart)).size, 3)
   }
 }

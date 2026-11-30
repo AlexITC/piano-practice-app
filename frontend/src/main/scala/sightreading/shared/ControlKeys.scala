@@ -1,16 +1,97 @@
 package sightreading.shared
 
+/** What a gesture on the lowest piano keys asks the practice page to do. */
+enum Gesture {
+  case Restart, Previous, Next, Half, Double
+}
+
 /**
- * The three lowest white keys of an 88-key piano (A0, B0, C1), pressed together, restart the loop. They are
- * rarely played, so they double as a remote control while the hands are at the piano.
+ * The four lowest keys of an 88-key piano (A0, A#0, B0, C1) are a remote control for the hands at the piano: a few
+ * of them pressed together do one thing each. They are rarely played, so they never sound and are never judged.
+ * Pure.
  */
 object ControlKeys {
 
-  val Restart: Set[Int] = Set(21, 23, 24)
+  val A0 = 21
+  val ASharp0 = 22
+  val B0 = 23
+  val C1 = 24
 
-  /** The gesture is complete once all three are held. */
-  def isRestart(held: Set[Int]): Boolean = Restart.subsetOf(held)
+  val Zone: Set[Int] = Set(A0, ASharp0, B0, C1)
+
+  /** How long the held keys must stay the same before the gesture counts, so a bigger one is not cut short. */
+  val ChordWaitMs = 150.0
+
+  def keys(g: Gesture): Set[Int] = g match {
+    case Gesture.Restart  => Set(A0, B0, C1)
+    case Gesture.Previous => Set(A0, B0)
+    case Gesture.Next     => Set(B0, C1)
+    case Gesture.Half     => Set(A0, ASharp0)
+    case Gesture.Double   => Set(ASharp0, B0)
+  }
+
+  def title(g: Gesture): String = g match {
+    case Gesture.Restart  => "Restart the loop"
+    case Gesture.Previous => "Previous section"
+    case Gesture.Next     => "Next section"
+    case Gesture.Half     => "Half the loop"
+    case Gesture.Double   => "Double the loop"
+  }
+
+  def describe(g: Gesture): String = g match {
+    case Gesture.Restart  => "Start the current loop again."
+    case Gesture.Previous => "The same number of bars, one step earlier."
+    case Gesture.Next     => "The same number of bars, one step later."
+    case Gesture.Half     => "Keep the first half of the loop."
+    case Gesture.Double   => "Join the loop with its neighbour, which doubles it."
+  }
+
+  /** The gesture the held keys make: exactly its keys, so a gesture that is part of a bigger one never fires early. */
+  def recognise(held: Set[Int]): Option[Gesture] = {
+    val inZone = held.intersect(Zone)
+    Gesture.values.find(keys(_) == inZone)
+  }
 
   /** The keys act as controls only when the song does not use them. */
-  def available(song: Song): Boolean = !song.tracks.exists(_.notes.exists(n => Restart(n.pitch)))
+  def available(song: Song): Boolean = !song.tracks.exists(_.notes.exists(n => Zone(n.pitch)))
+
+  /**
+   * Which of the keys are down and since when. A gesture fires once the same keys have been held for
+   * [[ChordWaitMs]], and not again until all of them are released.
+   */
+  final case class Detector(held: Set[Int] = Set.empty, changedAt: Double = 0.0, fired: Boolean = false) {
+
+    def down(pitch: Int, now: Double): Detector =
+      if (Zone(pitch)) copy(held = held + pitch, changedAt = now) else this
+
+    def up(pitch: Int, now: Double): Detector =
+      if (!Zone(pitch)) this
+      else {
+        val rest = held - pitch
+        if (rest.isEmpty) Detector() else copy(held = rest, changedAt = now)
+      }
+
+    def poll(now: Double): (Detector, Option[Gesture]) =
+      if (fired || held.isEmpty || now - changedAt < ChordWaitMs) (this, None)
+      else recognise(held) match {
+        case Some(g) => (copy(fired = true), Some(g))
+        case None    => (this, None)
+      }
+  }
+
+  /** A little picture of the keys involved (A0 to C1), the pressed ones highlighted. */
+  def diagram(g: Gesture): String = {
+    val pressed = keys(g)
+    def white(pitch: Int, x: Int, label: String) = {
+      val fill = if (pressed(pitch)) "#2f80ed" else "#ffffff"
+      s"""<rect x="$x" y="2" width="28" height="80" rx="2" fill="$fill" stroke="#555"/>""" +
+        s"""<text x="${x + 14}" y="94" font-size="10" text-anchor="middle" fill="#555">$label</text>"""
+    }
+    val black = if (pressed(ASharp0)) "#2f80ed" else "#222222"
+    s"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 100" width="90" height="100" role="img" aria-label="${title(g)}: ${
+        keys(g).toSeq.sorted.map(NoteNames.name(_, NoteLanguage.English)).mkString(", ")
+      }">""" +
+      white(A0, 1, "A0") + white(B0, 31, "B0") + white(C1, 61, "C1") +
+      s"""<rect x="21" y="2" width="18" height="50" rx="2" fill="$black" stroke="#555"/></svg>"""
+  }
 }

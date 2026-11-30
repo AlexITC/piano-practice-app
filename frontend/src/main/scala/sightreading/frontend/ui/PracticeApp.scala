@@ -15,12 +15,13 @@ import sightreading.frontend.library.SongStore
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, InputMode, LibraryScan, LoopRange, LoopStart, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, TrackMode}
+import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, Gesture, InputMode, LibraryScan, LoopRange, LoopStart, MidiFile, ParticleSystem, PitchEvent, Practice, PracticeOutcome, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, TrackMode}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
 
   private val WrongFlashMs = 600.0
+  private val NoticeMs = 3500.0
   private val LeadBeats = 2
   private val MaxFrameMs = 100.0
 
@@ -161,6 +162,7 @@ object PracticeApp {
     val intensity = Var(initial.intensity)
     val loopStart = Var(initial.loopStart)
     val easy = Var(initial.easy)
+    val shortcutsOpen = Var(false)
     // True while a run waits at its beginning for the learner's first key.
     val holding = Var(false)
     // Listen: every track plays by itself and nothing waits. Practise: the wait mode. A song from the library opens
@@ -253,12 +255,33 @@ object PracticeApp {
     }
 
     val controlKeys = ControlKeys.available(song)
+    var detector = ControlKeys.Detector()
+    // A line that says what a gesture did, for a few seconds.
+    val notice = Var("")
+    var noticeUntil = 0.0
+    def say(text: String): Unit = {
+      notice.set(text)
+      noticeUntil = dom.window.performance.now() + NoticeMs
+    }
+
+    def moveLoop(next: Option[LoopRange], none: String): Unit = next match {
+      case Some(r) => applyLoop(r); say(s"Loop: ${Bars.describe(r.start, r.end, song)}")
+      case None    => say(none)
+    }
+
+    def runGesture(g: Gesture): Unit = g match {
+      case Gesture.Restart  => restart(true); say(s"Restarted: ${Bars.describe(loop.now().start, loop.now().end, song)}")
+      case Gesture.Previous => moveLoop(LoopRange.neighbour(loop.now(), -1, song), "No earlier section")
+      case Gesture.Next     => moveLoop(LoopRange.neighbour(loop.now(), 1, song), "No later section")
+      case Gesture.Half     => moveLoop(LoopRange.half(loop.now(), song), "The loop is already as short as it gets")
+      case Gesture.Double   => moveLoop(LoopRange.doubled(loop.now(), song), "The loop already covers all it can")
+    }
 
     def onNote(ev: NoteEvent): Unit = ev match {
-      case NoteEvent.On(pitch) if controlKeys && ControlKeys.Restart(pitch) =>
-        // Never judged or sounded: these keys only form the restart gesture.
+      case NoteEvent.On(pitch) if controlKeys && ControlKeys.Zone(pitch) =>
+        // Never judged or sounded: these keys only form gestures, recognised in the frame loop once they settle.
         held += pitch
-        if (ControlKeys.isRestart(held)) restart(true)
+        detector = detector.down(pitch, dom.window.performance.now())
       case NoteEvent.On(pitch) =>
         wake.keyPressed(dom.window.performance.now())
         held += pitch
@@ -281,6 +304,7 @@ object PracticeApp {
         }
       case NoteEvent.Off(pitch) =>
         held -= pitch
+        detector = detector.up(pitch, dom.window.performance.now())
         userTracks -= pitch
         synth.noteOff(pitch)
     }
@@ -367,6 +391,13 @@ object PracticeApp {
           restart(false)
         }
         wake.tick(now)
+        val (settled, gesture) = detector.poll(now)
+        detector = settled
+        gesture.foreach(runGesture)
+        if (noticeUntil != 0.0 && now > noticeUntil) {
+          notice.set("")
+          noticeUntil = 0.0
+        }
         wrong = wrong.filter(_._2 > clock)
         if (!visible) pendingStrikes = Vector.empty
         else {
@@ -546,6 +577,11 @@ object PracticeApp {
           "Reset to defaults",
           onClick --> { _ => resetToDefaults() }
         ),
+        button(
+          tpe := "button",
+          child.text <-- shortcutsOpen.signal.map(o => if (o) "Hide piano shortcuts" else "Piano shortcuts"),
+          onClick --> { _ => shortcutsOpen.update(!_) }
+        ),
         store.filter(_.folderOffered).toList.map { st =>
           button(
             tpe := "button",
@@ -555,6 +591,7 @@ object PracticeApp {
           )
         }
       ),
+      child.maybe <-- shortcutsOpen.signal.map(open => Option.when(open)(shortcutsPanel(controlKeys))),
       loopEditor(song, loop, bpm, applyLoop, stepLoop),
       p(
         role := "status",
@@ -567,6 +604,7 @@ object PracticeApp {
           }
         ),
         span(marginLeft := "16px", fontWeight := "bold", child.text <-- paused.signal.map(p => if (p) "Paused, press Space to play" else "")),
+        span(marginLeft := "16px", fontWeight := "bold", color := "#2f80ed", child.text <-- notice.signal),
         span(marginLeft := "16px", fontWeight := "bold", child.text <-- holding.signal.map(h => if (h) "Play any key to start" else "")),
         span(marginLeft := "16px", color := "#666", child.text <-- wake.awake.map(a => if (a) "Screen kept awake" else ""))
       ),
@@ -635,6 +673,35 @@ object PracticeApp {
   }
 
   /** From and to as bar.beat, with the times they fall at; a form so that Enter applies them. */
+  /** The piano gestures with a picture each, and the few keys of the computer keyboard. */
+  private def shortcutsPanel(available: Boolean): HtmlElement =
+    div(
+      marginTop := "8px",
+      padding := "8px 12px",
+      border := "1px solid #bbb",
+      borderRadius := "6px",
+      p(
+        marginTop := "0",
+        "Press these keys together on the piano: they are its lowest keys (on an 88-key piano, A0 is the leftmost). ",
+        "Hold them for a moment, because the app waits to see which keys you mean. They never sound and are not judged."
+      ),
+      if (available) emptyNode else p(fontWeight := "bold", "This song uses those keys, so the shortcuts are off for it."),
+      div(
+        display.flex,
+        flexWrap.wrap,
+        styleProp("gap") := "16px",
+        Gesture.values.toSeq.map { g =>
+          div(
+            width := "160px",
+            div(onMountCallback(ctx => ctx.thisNode.ref.innerHTML = ControlKeys.diagram(g))),
+            strong(ControlKeys.title(g)),
+            div(color := "#555", ControlKeys.describe(g))
+          )
+        }
+      ),
+      p(color := "#555", "On the computer: Space plays and pauses, the arrow keys seek a beat (Shift: a bar), Home goes to the loop start.")
+    )
+
   /** A pair of buttons that move one end of the loop by a bar. */
   private def nudge(end: String, by: Int => Unit): Modifier[HtmlElement] =
     Seq(
@@ -667,14 +734,37 @@ object PracticeApp {
       to.amend(onBlur --> { _ => commit() }),
       nudge("end", bars => apply(LoopRange.nudgeEnd(loop.now(), bars, song))),
       span(color := "#666", " (", child.text <-- time(_.end), ")"),
+      strong(marginLeft := "12px", child.text <-- loop.signal.map(r => Bars.describe(r.start, r.end, song).capitalize)),
+      button(tpe := "button", marginLeft := "12px", s"First ${LoopRange.OpeningBars} bars", onClick --> { _ => apply(LoopRange.opening(song)) }),
+      button(tpe := "button", marginLeft := "4px", "Full track", onClick --> { _ => apply(LoopRange.full(song)) }),
       button(
         tpe := "button",
-        marginLeft := "12px",
-        "Full track",
-        onClick --> { _ => apply(LoopRange.full(song)) }
+        marginLeft := "8px",
+        "◀ Previous",
+        disabled <-- loop.signal.map(r => LoopRange.neighbour(r, -1, song).isEmpty),
+        onClick --> { _ => step(-1) }
       ),
-      button(tpe := "button", marginLeft := "8px", "◀ Previous", onClick --> { _ => step(-1) }),
-      button(tpe := "button", marginLeft := "4px", "Next ▶", onClick --> { _ => step(1) }),
+      button(
+        tpe := "button",
+        marginLeft := "4px",
+        "Next ▶",
+        disabled <-- loop.signal.map(r => LoopRange.neighbour(r, 1, song).isEmpty),
+        onClick --> { _ => step(1) }
+      ),
+      button(
+        tpe := "button",
+        marginLeft := "4px",
+        "Half",
+        disabled <-- loop.signal.map(r => LoopRange.half(r, song).isEmpty),
+        onClick --> { _ => LoopRange.half(loop.now(), song).foreach(apply) }
+      ),
+      button(
+        tpe := "button",
+        marginLeft := "4px",
+        "Double",
+        disabled <-- loop.signal.map(r => LoopRange.doubled(r, song).isEmpty),
+        onClick --> { _ => LoopRange.doubled(loop.now(), song).foreach(apply) }
+      ),
       // Two text fields only submit on Enter when the form has a submit button.
       button(tpe := "submit", marginLeft := "12px", "Set"),
       span(marginLeft := "12px", color := "#666", "or drag on the strip below (Shift: by beat)")
