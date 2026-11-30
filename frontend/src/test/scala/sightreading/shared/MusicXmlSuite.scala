@@ -171,9 +171,32 @@ class MusicXmlSuite extends munit.FunSuite {
     assertEquals(song.tracks.head.notes.map(n => (n.pitch, n.start)), Vector((67, 6), (72, 8)))
   }
 
-  test("repeat signs are not followed") {
-    val m = measure(1, """<barline location="right"><repeat direction="backward"/></barline>""" + note("C", 4, 8), fourFour)
-    assertEquals(parse(score(m)).tracks.head.notes.size, 1)
+  test("a repeated section is played twice, one after the other") {
+    val m1 = measure(1, """<barline location="left"><repeat direction="forward"/></barline>""" + note("C", 4, 8), fourFour)
+    val m2 = measure(2, note("D", 4, 8) + """<barline location="right"><repeat direction="backward"/></barline>""")
+    val m3 = measure(3, note("E", 4, 8))
+    val notes = parse(score(m1 + m2 + m3)).tracks.head.notes
+    assertEquals(notes.map(n => (n.pitch, n.start)), Vector((60, 0), (62, 8), (60, 16), (62, 24), (64, 32)))
+  }
+
+  test("numbered endings and every part follow the same order") {
+    def part(id: String, octave: Int) =
+      s"""<part id="$id">""" +
+        measure(1, """<barline location="left"><repeat direction="forward"/></barline>""" + note("C", octave, 8), fourFour) +
+        measure(2, """<barline location="left"><ending number="1" type="start"/></barline>""" + note("D", octave, 8) +
+          """<barline location="right"><ending number="1" type="stop"/><repeat direction="backward"/></barline>""") +
+        measure(3, """<barline location="left"><ending number="2" type="start"/></barline>""" + note("E", octave, 8) +
+          """<barline location="right"><ending number="2" type="stop"/></barline>""") +
+        "</part>"
+    val list = """<part-list><score-part id="P1"><part-name>A</part-name></score-part><score-part id="P2"><part-name>B</part-name></score-part></part-list>"""
+    val song = parse(s"""<score-partwise>$list${part("P1", 5)}${part("P2", 3)}</score-partwise>""")
+    assertEquals(song.tracks.map(_.notes.map(_.pitch)), Vector(Vector(72, 74, 72, 76), Vector(48, 50, 48, 52)))
+  }
+
+  test("da capo and tempo in a repeated measure do not break the song") {
+    val m1 = measure(1, note("C", 4, 8), fourFour)
+    val m2 = measure(2, note("D", 4, 8) + """<direction><sound dacapo="yes"/></direction>""")
+    assertEquals(parse(score(m1 + m2)).tracks.head.notes.map(_.pitch), Vector(60, 62, 60, 62))
   }
 
   test("refused: timewise scores, other documents, scores without notes or divisions") {

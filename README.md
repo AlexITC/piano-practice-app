@@ -22,7 +22,7 @@ Live site: <https://alexitc.github.io/piano-practice-app/>
 
 ### Practice a MIDI file
 
-- Load a `.mid` file (formats 0 and 1), or a MusicXML score (`.musicxml`, `.xml`, or compressed `.mxl`; each staff of each part becomes a track, ties are joined, repeat signs are not followed so a repeated section plays once), by choosing it or dropping it on the page; each track or channel gets its own colour. Notes fall onto an 88-key keyboard and the song waits until you play the right keys, black keys included.
+- Load a `.mid` file (formats 0 and 1), or a MusicXML score (`.musicxml`, `.xml`, or compressed `.mxl`; each staff of each part becomes a track, ties are joined, repeats, numbered endings, D.C., D.S., Fine and To Coda are followed), by choosing it or dropping it on the page; each track or channel gets its own colour. Notes fall onto an 88-key keyboard and the song waits until you play the right keys, black keys included.
 - Per track: "I play it", "Plays itself" (it sounds as the song passes) or "Hidden".
 - Loop any range of bars and beats, typed or dragged on a timeline strip; it defaults to the whole song. Tempo and zoom sliders; the file's tempo changes are ignored in favour of one average tempo.
 - Listen mode plays every track by itself so you can find the passage you want; Practise mode is the wait mode. Space pauses and resumes, the arrow keys seek a beat (Shift: a bar) and Home goes to the loop start. Seek by clicking the timeline strip, typing a bar.beat, or dragging or scrolling the falling notes; while paused, "Set loop start here" and "Set loop end here" mark the loop.

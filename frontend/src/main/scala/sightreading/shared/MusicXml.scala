@@ -3,7 +3,8 @@ package sightreading.shared
 /**
  * Reads a MusicXML score (the uncompressed `score-partwise` form) as a [[Song]]: every staff of every part is a
  * track, ties are joined, rests and grace notes sound nothing. The first tempo and time signature are used.
- * Repeat signs are not followed, so a repeated section plays once. Pure, like [[MidiFile]].
+ * Repeats, numbered endings, D.C., D.S., Fine and To Coda are followed ([[PlayOrder]]), so the song is as long as the
+ * performance. Pure, like [[MidiFile]].
  */
 object MusicXml {
 
@@ -38,6 +39,8 @@ object MusicXml {
     val meta = new Meta
 
     // Per part, per staff: the notes found so far.
+    // The first part says how the music goes; the other parts follow the same order.
+    val order = PlayOrder.of(marksOf(parts.headOption.fold(Vector.empty[XmlNode])(_.all("measure"))))
     val tracks = Vector.newBuilder[(String, Vector[SongNote])]
     var total = 0
     parts.zipWithIndex.foreach { (part, partIndex) =>
@@ -47,7 +50,9 @@ object MusicXml {
       var measureStart = 0
       var firstLength = Option.empty[Int]
       var firstImplicit = false
-      part.all("measure").zipWithIndex.foreach { (measure, measureIndex) =>
+      val written = part.all("measure")
+      order.filter(_ < written.size).zipWithIndex.foreach { (writtenIndex, measureIndex) =>
+        val measure = written(writtenIndex)
         var pos = measureStart
         var furthest = measureStart
         var chordStart = measureStart
@@ -142,6 +147,42 @@ object MusicXml {
         for (b <- beats; k <- kind if b >= 1 && b <= 32 && k >= 1 && k <= 64 && (ppq * 4) % k == 0) time = Some((b, ppq * 4 / k))
       }
   }
+
+  private def marksOf(measures: Vector[XmlNode]): Vector[MeasureMarks] = {
+    var ending = Set.empty[Int] // the numbered ending that is open
+    measures.map { measure =>
+      val barlines = measure.all("barline")
+      val repeats = barlines.flatMap(_.child("repeat"))
+      val opened = barlines.flatMap(_.child("ending")).filter(e => e.attrs.get("type").contains("start"))
+      opened.headOption.foreach(e => ending = endingNumbers(e.attrs.getOrElse("number", "")))
+      val closes = barlines.flatMap(_.child("ending")).exists(e => e.attrs.get("type").exists(t => t == "stop" || t == "discontinue"))
+      val sounds = measure.all("sound") ++ measure.all("direction").flatMap(_.all("sound"))
+      def attr(name: String): Option[String] = sounds.flatMap(_.attrs.get(name)).headOption
+      val marks = MeasureMarks(
+        forward = repeats.exists(_.attrs.get("direction").contains("forward")),
+        backward = repeats.find(_.attrs.get("direction").contains("backward")).map(_.attrs.get("times").flatMap(_.toIntOption).filter(_ > 1).getOrElse(2)),
+        endings = ending,
+        segno = attr("segno"),
+        coda = attr("coda"),
+        toCoda = attr("tocoda"),
+        dalSegno = attr("dalsegno"),
+        daCapo = attr("dacapo").contains("yes"),
+        fine = attr("fine").isDefined
+      )
+      if (closes) ending = Set.empty
+      marks
+    }
+  }
+
+  /** "1", "1, 2" or "1-3" as the numbers of the endings. */
+  private def endingNumbers(text: String): Set[Int] =
+    text.split(',').toSet.flatMap { part =>
+      part.trim.split('-').map(_.trim.toIntOption) match {
+        case Array(Some(a), Some(b)) if a <= b && b - a < 16 => (a to b).toSet
+        case Array(Some(a))                                  => Set(a)
+        case _                                               => Set.empty[Int]
+      }
+    }
 
   private def pitchOf(p: XmlNode): Option[Int] =
     for {
