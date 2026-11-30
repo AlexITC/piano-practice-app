@@ -46,4 +46,40 @@ object LoopRange {
   /** The end moved by whole bars, never before the start. */
   def nudgeEnd(r: LoopRange, bars: Int, song: Song): LoopRange =
     clamp(r.start, math.max(r.end + bars * song.barTicks, r.start + song.beatTicks), song)
+
+  /** The loop a song opens on: its first four bars, or the whole song when it is no longer than that. */
+  def opening(song: Song): LoopRange =
+    if (song.lengthTicks > OpeningBars * song.barTicks) LoopRange(0, OpeningBars * song.barTicks) else full(song)
+
+  val OpeningBars = 4
+
+  /** The same length one step earlier or later; None at the song's edge. */
+  def neighbour(r: LoopRange, direction: Int, song: Song): Option[LoopRange] = {
+    val moved = shifted(r, direction * (r.end - r.start), song)
+    Option.when(moved != r)(moved)
+  }
+
+  /** The first half, in whole bars when the loop is two bars or more and in beats below that. */
+  def half(r: LoopRange, song: Song): Option[LoopRange] = {
+    val length = r.end - r.start
+    val unit = if (length >= 2 * song.barTicks) song.barTicks else song.beatTicks
+    val units = length / unit
+    if (units < 2) None
+    else {
+      val first = clamp(r.start, r.start + units / 2 * unit, song)
+      Option.when(first != r)(first)
+    }
+  }
+
+  /**
+   * Twice the length. A loop that sits on a multiple of its own length grows to the block of twice that size
+   * it belongs to (bars 9-12 becomes 9-16, then 1-16); any other loop grows forward. None once nothing can grow.
+   */
+  def doubled(r: LoopRange, song: Song): Option[LoopRange] = {
+    val length = r.end - r.start
+    val size = 2 * length
+    val start = if (length > 0 && r.start % length == 0) r.start / size * size else r.start
+    val grown = clamp(start, start + size, song)
+    Option.when(grown != r && grown.start <= r.start && grown.end >= r.end)(grown)
+  }
 }

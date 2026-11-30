@@ -35,12 +35,12 @@ object SessionParams {
   private val letters = Map[TrackMode, Char](TrackMode.Practice -> 'p', TrackMode.Auto -> 'a', TrackMode.Hidden -> 'h')
   private val modeOf = letters.map(_.swap)
 
-  /** The first track is the learner's, the others play themselves. */
+  /** The first track is the learner's, the others play themselves, and the loop is the song's first bars. */
   def defaults(song: Song, reducedMotion: Boolean): SessionState =
     SessionState(
       song.bpm,
       DefaultZoom,
-      LoopRange.full(song),
+      LoopRange.opening(song),
       song.tracks.map(t => if (t.index == 0) TrackMode.Practice else TrackMode.Auto),
       EffectTheme.parse(None, reducedMotion),
       EffectIntensity.Medium,
