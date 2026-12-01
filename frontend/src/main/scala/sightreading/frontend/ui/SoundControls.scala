@@ -11,6 +11,8 @@ object SoundControls {
   def apply(synth: Synth): HtmlElement = {
     val muted = Var(SoundSettings.loadMuted())
     synth.setMuted(muted.now())
+    val piano = Var(SoundSettings.loadPianoSamples())
+    synth.setPianoSamples(piano.now())
 
     div(
       marginTop := "12px",
@@ -31,6 +33,23 @@ object SoundControls {
           }
         ),
         " Mute"
+      ),
+      label(
+        marginLeft := "12px",
+        title := "Off: the plain synth sound the app had before, to tell whether an oddity comes from the sound",
+        input(
+          tpe := "checkbox",
+          checked <-- piano.signal,
+          inContext { el =>
+            onChange.mapToChecked --> { on =>
+              el.ref.blur()
+              piano.set(on)
+              synth.setPianoSamples(on)
+              SoundSettings.savePianoSamples(on)
+            }
+          }
+        ),
+        " Piano sound"
       ),
       span(
         marginLeft := "12px",

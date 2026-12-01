@@ -17,7 +17,7 @@ Live site: <https://alexitc.github.io/piano-practice-app/>
 - Endless random grand-staff music that scrolls as you play, keeping the current note in the middle; played notes stay visible in grey.
 - Hand modes: right, left or both. In both-hands mode each step has one or two notes.
 - Input: on-screen piano keyboard (mouse or computer keys, with black keys and a marked middle C) or a real piano over Web MIDI, connected automatically.
-- Sound through Web Audio, with a mute toggle: recorded grand piano notes (Salamander Grand Piano, CC BY 3.0, see below) that follow key velocity and, when a take plays back, the sustain pedal; wrong-key feedback on the staff and the keyboard.
+- Sound through Web Audio, with a mute toggle and a "Piano sound" checkbox (off gives the earlier plain synth sound): recorded grand piano notes (Salamander Grand Piano, CC BY 3.0, see below) that follow key velocity and, when a take plays back, the sustain pedal; wrong-key feedback on the staff and the keyboard.
 - Streak and records (single hand and both hands), and note names in English or Spanish (`C4` / `Do4`), kept in `localStorage`.
 
 ### Practice a MIDI file

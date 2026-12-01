@@ -29,6 +29,8 @@ final class Synth {
   private var voices: Map[Int, Voice] = Map.empty
   private var buffers: Map[Int, dom.AudioBuffer] = Map.empty
   // While the pedal is down a released key keeps sounding; its release waits here for the pedal.
+  private var useSamples = true
+  private var loadStarted = false
   private var pedalDown = false
   private var held: Set[Int] = Set.empty
   private var muted = false
@@ -52,12 +54,26 @@ final class Synth {
       created.addEventListener("statechange", (_: dom.Event) => runningVar.set(created.state == "running"))
       ctx = Some(created)
       master = Some(m)
-      SampleLoader.load(created)((root, buffer) => buffers += root -> buffer)
       created
     }
     if (c.state != "running") c.resume()
     runningVar.set(c.state == "running")
+    loadSamples()
   }
+
+  /** Recorded piano notes (the default) or the plain oscillator, for telling a sound problem from the rest. */
+  def setPianoSamples(on: Boolean): Unit = {
+    useSamples = on
+    allOff()
+    loadSamples()
+  }
+
+  // The recordings are fetched only once they are wanted, and once.
+  private def loadSamples(): Unit =
+    for (c <- ctx if useSamples && !loadStarted) {
+      loadStarted = true
+      SampleLoader.load(c)((root, buffer) => buffers += root -> buffer)
+    }
 
   def setMuted(value: Boolean): Unit = {
     muted = value
@@ -76,7 +92,7 @@ final class Synth {
       voices.get(pitch).foreach(stop(c, _))
       held += pitch
       val g = c.createGain()
-      val voice = buffers.get(SampleMap.rootFor(pitch)) match {
+      val voice = buffers.get(SampleMap.rootFor(pitch)).filter(_ => useSamples) match {
         case Some(buffer) =>
           val src = c.createBufferSource()
           src.buffer = buffer

@@ -9,4 +9,8 @@ object SoundSettings {
   def loadMuted(): Boolean = StoredSettings.parseMuted(Storage.read(StoredSettings.MutedKey))
 
   def saveMuted(value: Boolean): Unit = Storage.write(StoredSettings.MutedKey, StoredSettings.encodeMuted(value))
+
+  def loadPianoSamples(): Boolean = StoredSettings.parsePianoSamples(Storage.read(StoredSettings.PianoSamplesKey))
+
+  def savePianoSamples(value: Boolean): Unit = Storage.write(StoredSettings.PianoSamplesKey, StoredSettings.encodePianoSamples(value))
 }
