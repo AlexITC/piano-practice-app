@@ -15,7 +15,7 @@ import sightreading.frontend.library.{SongFile, SongStore}
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, Gesture, InputMode, LibraryScan, LoopRange, LoopStart, MidiWriter, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, Take, TakeEvent, TrackMode}
+import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, Gesture, InputMode, LibraryScan, LoopRange, LoopStart, MidiWriter, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, Take, TakeEvent, TrackMode, Velocity}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -288,10 +288,13 @@ object PracticeApp {
     var replayHeld = Set.empty[Int]
     // What is shown over the piano while recording or playing back.
     val banner = Var("")
+    // How hard each key was last struck: the played stream arrives just before the note event it belongs to.
+    var velocities = Map.empty[Int, Int]
 
     def stopReplay(): Unit = if (replay.isDefined) {
       replayHeld.foreach(synth.noteOff)
       replayHeld = Set.empty
+      synth.setSustain(false)
       replay = None
       replayNumber.set(None)
     }
@@ -338,9 +341,9 @@ object PracticeApp {
       replay.foreach { r =>
         val (due, rest) = r.pending.span(_.ms <= now - r.startedAt)
         due.foreach(_.played match {
-          case Played.NoteOn(p, _) => replayHeld += p; synth.noteOn(p, InputMode.Midi)
+          case Played.NoteOn(p, v) => replayHeld += p; synth.noteOn(p, InputMode.Midi, v)
           case Played.NoteOff(p)   => replayHeld -= p; synth.noteOff(p)
-          case Played.Pedal(_)     => ()
+          case Played.Pedal(down)  => synth.setSustain(down)
         })
         if (rest.isEmpty) stopReplay() else replay = Some(r.copy(pending = rest))
       }
@@ -371,7 +374,7 @@ object PracticeApp {
       case NoteEvent.On(pitch) =>
         wake.keyPressed(dom.window.performance.now())
         held += pitch
-        synth.noteOn(pitch, InputMode.Midi)
+        synth.noteOn(pitch, InputMode.Midi, velocities.getOrElse(pitch, Velocity.Default))
         // The key that starts a held run only starts it; it is not judged against the first chord.
         val starting = holding.now()
         if (starting) holding.set(false)
@@ -594,7 +597,13 @@ object PracticeApp {
 
     div(
       midi.events --> Observer[NoteEvent](onNote),
-      midi.played --> Observer[Played](p => recorder = recorder.map(_.add(p, dom.window.performance.now()))),
+      midi.played --> Observer[Played] { p =>
+        p match {
+          case Played.NoteOn(pitch, v) => velocities += pitch -> v
+          case _                       => ()
+        }
+        recorder = recorder.map(_.add(p, dom.window.performance.now()))
+      },
       state.changes.debounce(300) --> Observer[SessionState](writeUrl),
       state.changes.debounce(500) --> Observer[SessionState](s => store.foreach(_.save(savedText(s)))),
       onMountCallback { _ =>

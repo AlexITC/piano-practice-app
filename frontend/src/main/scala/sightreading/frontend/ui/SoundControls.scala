@@ -45,6 +45,20 @@ object SoundControls {
           else if (m) "Muted."
           else ""
         }
+      ),
+      span(
+        marginLeft := "12px",
+        color := "#666",
+        fontSize := "0.85em",
+        "Piano: ",
+        a(
+          href := "https://sfzinstruments.github.io/pianos/salamander",
+          target := "_blank",
+          rel := "noopener",
+          color := "#666",
+          "Salamander Grand Piano"
+        ),
+        " by Alexander Holm, CC BY 3.0"
       )
     )
   }
