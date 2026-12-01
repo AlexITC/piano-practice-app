@@ -451,6 +451,8 @@ object PracticeApp {
     )
     var running = true
     var last = 0.0
+    var lastDrawn = Option.empty[(PracticeCanvas.Frame, Int, Double, Int, Int)]
+    var animatedBefore = false
     lazy val loopFrame: js.Function1[Double, Unit] = frame(_)
 
     // One tick of the song: time moves on, auto-play notes sound, the run wraps. Drawing is left out when the tab is hidden.
@@ -486,22 +488,13 @@ object PracticeApp {
           noticeUntil = 0.0
         }
         wrong = wrong.filter(_._2 > clock)
-        if (!visible) pendingStrikes = Vector.empty
-        else {
+        if (!visible) {
+          pendingStrikes = Vector.empty
+          lastDrawn = None
+        } else {
         val shown = song.tracks.map(_.index).filter(i => modes.now()(i) != TrackMode.Hidden).toSet
-        val bar = math.min((math.max(after, 0.0) / song.barTicks).toInt + 1, bars)
-        position.set(s"Bar $bar / $bars, ${Bars.formatTime(after, song, bpm.now())} / ${Bars.formatTime(song.lengthTicks.toDouble, song, bpm.now())}")
-        strip.draw(after, shown)
         val cssWidth = canvas.ref.clientWidth
         val dpr = dom.window.devicePixelRatio
-        val pxW = math.round(cssWidth * dpr).toInt
-        val pxH = math.round(PracticeCanvas.TotalHeight * dpr).toInt
-        if (canvas.ref.width != pxW || canvas.ref.height != pxH) {
-          canvas.ref.width = pxW
-          canvas.ref.height = pxH
-        }
-        val ctx = canvas.ref.getContext("2d").asInstanceOf[dom.CanvasRenderingContext2D]
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
         val waitingFor = practice.current.filter(c => after >= c.tick).fold(Set.empty[Int])(_.pitches -- practice.hits)
         val autoLit = if (waiting) Map.empty[Int, Int] else AutoPlay.sounding(autoNotes, after)
         val litTrack = userTracks.filter((pitch, _) => held(pitch)) ++ autoLit ++ replayHeld.map(_ -> 0)
@@ -521,8 +514,27 @@ object PracticeApp {
           effects.sustain(currentTheme, cx, PracticeCanvas.LaneHeight.toDouble, kw, track, dtSeconds, power)
         }
         val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, litTrack, wrong.keySet, waitingFor, currentTheme, repeats)
-        PracticeCanvas.draw(ctx, cssWidth, frameData, EffectLayer.drawTall(_, effects.particles, currentTheme))
-        EffectLayer.drawFlashes(ctx, effects.particles, currentTheme)
+        // Paused or waiting, nothing on screen changes: the picture is only redrawn when something it shows did, and
+        // once more after the last particle died so none is left behind.
+        val shownNow = (frameData, cssWidth, dpr, bpm.now(), strip.element.ref.clientWidth)
+        val animating = effects.particles.nonEmpty
+        if (animating || animatedBefore || !lastDrawn.contains(shownNow)) {
+          lastDrawn = Some(shownNow)
+          animatedBefore = animating
+          val bar = math.min((math.max(after, 0.0) / song.barTicks).toInt + 1, bars)
+          position.set(s"Bar $bar / $bars, ${Bars.formatTime(after, song, bpm.now())} / ${Bars.formatTime(song.lengthTicks.toDouble, song, bpm.now())}")
+          strip.draw(after, shown)
+          val pxW = math.round(cssWidth * dpr).toInt
+          val pxH = math.round(PracticeCanvas.TotalHeight * dpr).toInt
+          if (canvas.ref.width != pxW || canvas.ref.height != pxH) {
+            canvas.ref.width = pxW
+            canvas.ref.height = pxH
+          }
+          val ctx = canvas.ref.getContext("2d").asInstanceOf[dom.CanvasRenderingContext2D]
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          PracticeCanvas.draw(ctx, cssWidth, frameData, EffectLayer.drawTall(_, effects.particles, currentTheme))
+          EffectLayer.drawFlashes(ctx, effects.particles, currentTheme)
+        }
         }
     }
 
