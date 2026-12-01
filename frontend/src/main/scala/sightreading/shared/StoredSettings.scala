@@ -6,6 +6,7 @@ object StoredSettings {
   val HandKey: String = "sightreading.hand"
   val LanguageKey: String = "sightreading.language"
   val MutedKey: String = "sightreading.muted"
+  val PianoSamplesKey: String = "sightreading.piano-samples"
   val RecordSingleKey: String = "sightreading.record.single"
   val RecordBothKey: String = "sightreading.record.both"
 
@@ -47,4 +48,9 @@ object StoredSettings {
   def parseMuted(raw: Option[String]): Boolean = raw.contains("true")
 
   def encodeMuted(muted: Boolean): String = if (muted) "true" else "false"
+
+  /** The recorded piano sound is on unless the stored text is exactly `false`. */
+  def parsePianoSamples(raw: Option[String]): Boolean = !raw.contains("false")
+
+  def encodePianoSamples(on: Boolean): String = if (on) "true" else "false"
 }

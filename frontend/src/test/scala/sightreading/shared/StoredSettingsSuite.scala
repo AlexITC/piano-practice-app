@@ -46,6 +46,15 @@ class StoredSettingsSuite extends munit.FunSuite {
     assert(!StoredSettings.parseMuted(Some(StoredSettings.encodeMuted(false))))
   }
 
+  test("the piano sound is on unless stored as false") {
+    assert(StoredSettings.parsePianoSamples(None))
+    assert(StoredSettings.parsePianoSamples(Some("true")))
+    assert(StoredSettings.parsePianoSamples(Some("junk")))
+    assert(!StoredSettings.parsePianoSamples(Some("false")))
+    assert(!StoredSettings.parsePianoSamples(Some(StoredSettings.encodePianoSamples(false))))
+    assert(StoredSettings.parsePianoSamples(Some(StoredSettings.encodePianoSamples(true))))
+  }
+
   test("stored literals and keys are pinned") {
     assertEquals(StoredSettings.HandKey, "sightreading.hand")
     assertEquals(StoredSettings.MutedKey, "sightreading.muted")
