@@ -726,23 +726,19 @@ object PracticeApp {
       SoundControls(synth),
       MidiControls(midi, keyboardFallback = false),
       div(
-        styleProp("position") := "relative",
-        canvas,
-        div(
-          styleProp("position") := "absolute",
-          top := s"${PracticeCanvas.LaneHeight + 8}px",
-          left := "50%",
-          styleProp("transform") := "translateX(-50%)",
-          styleProp("pointer-events") := "none",
-          padding := "6px 16px",
+        textAlign := "center",
+        margin := "4px 0",
+        display <-- banner.signal.map(t => if (t.isEmpty) "none" else "block"),
+        span(
+          padding := "4px 16px",
           borderRadius := "16px",
           color := "#ffffff",
           fontWeight := "bold",
-          display <-- banner.signal.map(t => if (t.isEmpty) "none" else "block"),
           backgroundColor <-- recording.signal.map(r => if (r) "#d93025" else "#2f80ed"),
           child.text <-- banner.signal
         )
-      )
+      ),
+      canvas
     )
   }
 
