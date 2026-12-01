@@ -17,7 +17,7 @@ Live site: <https://alexitc.github.io/piano-practice-app/>
 - Endless random grand-staff music that scrolls as you play, keeping the current note in the middle; played notes stay visible in grey.
 - Hand modes: right, left or both. In both-hands mode each step has one or two notes.
 - Input: on-screen piano keyboard (mouse or computer keys, with black keys and a marked middle C) or a real piano over Web MIDI, connected automatically.
-- Sound through Web Audio, with a mute toggle; wrong-key feedback on the staff and the keyboard.
+- Sound through Web Audio, with a mute toggle: recorded grand piano notes (Salamander Grand Piano, CC BY 3.0, see below) that follow key velocity and, when a take plays back, the sustain pedal; wrong-key feedback on the staff and the keyboard.
 - Streak and records (single hand and both hands), and note names in English or Spanish (`C4` / `Do4`), kept in `localStorage`.
 
 ### Practice a MIDI file
@@ -112,3 +112,7 @@ frontend/src/test/scala/    munit tests for the pure logic
 - The layout is fixed-width and needs a screen at least 1024 px wide; narrower windows show a message instead of the app.
 - The site is deployed to GitHub Pages from `main` (`.github/workflows/pages.yml`); the build uses `fastLinkJS` (a production build would use `fullLinkJS`).
 - The song library needs the File System Access API (Chrome/Edge); without it, `practice.html` still opens a single file.
+
+## Credits
+
+- Piano sound: [Salamander Grand Piano](https://sfzinstruments.github.io/pianos/salamander) by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), in the compressed form published by Tone.js (`frontend/src/main/static/samples/`).
