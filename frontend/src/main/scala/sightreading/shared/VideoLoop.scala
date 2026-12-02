@@ -48,4 +48,15 @@ object VideoLoop {
     val whole = tenths / 10
     f"${whole / 60}%d:${whole % 60}%02d.${tenths % 10}%d"
   }
+
+  /** A time typed as seconds ("83.5") or minutes and seconds ("1:23.5"); None for anything else. */
+  def parse(text: String): Option[Double] = {
+    val Plain = raw"(\d+(?:\.\d+)?)".r
+    val Minutes = raw"(\d+):([0-5]?\d(?:\.\d+)?)".r
+    text.trim match {
+      case Plain(s)      => Some(s.toDouble)
+      case Minutes(m, s) => Some(m.toInt * 60 + s.toDouble)
+      case _             => None
+    }
+  }
 }

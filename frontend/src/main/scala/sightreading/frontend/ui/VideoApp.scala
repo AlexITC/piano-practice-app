@@ -129,10 +129,37 @@ object VideoApp {
       case _                          => ""
     }
 
+    // Typing in a field or list keeps the keys; a focused button or checkbox does not, so Space still plays and pauses.
     def editing(e: dom.Event): Boolean = e.target match {
-      case t: dom.Element => t.tagName == "INPUT" || t.tagName == "SELECT" || t.tagName == "TEXTAREA" || t.tagName == "BUTTON"
-      case _              => false
+      case i: dom.html.Input => i.`type` == "text"
+      case t: dom.Element    => t.tagName == "SELECT" || t.tagName == "TEXTAREA"
+      case _                 => false
     }
+    def dropFocus(e: dom.Event): Unit = e.target match {
+      case b: dom.html.Button                          => b.blur()
+      case i: dom.html.Input if i.`type` == "checkbox" => i.blur()
+      case _                                           => ()
+    }
+    val fromText = Var("")
+    val toText = Var("")
+    val gotoText = Var("")
+    def applyFields(): Unit = {
+      val d = duration.now()
+      (VideoLoop.parse(fromText.now()), VideoLoop.parse(toText.now())) match {
+        case (Some(a), Some(b)) if d > 0 && b > a => applyLoop(VideoLoop.clamp(a, b, d)); say(s"Loop: ${VideoLoop.describe(loop.now())}")
+        case _                                    => say("Type the loop as seconds or minutes:seconds, with the end after the start")
+      }
+    }
+    def goTo(): Unit = VideoLoop.parse(gotoText.now()) match {
+      case Some(t) if duration.now() > 0 => media.currentTime = math.min(t, duration.now()); gotoText.set("")
+      case _                             => say("Type a time as seconds or minutes:seconds")
+    }
+    def timeField(text: Var[String], name: String) = input(
+      tpe := "text",
+      width := "5em",
+      aria.label := name,
+      controlled(value <-- text.signal, onInput.mapToValue --> text.writer)
+    )
     def onKey(ev: dom.KeyboardEvent): Unit =
       if (duration.now() > 0 && !editing(ev) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
         def seek(by: Double): Unit = { ev.preventDefault(); media.currentTime = math.min(math.max(media.currentTime + by, 0.0), duration.now()) }
@@ -189,7 +216,27 @@ object VideoApp {
           }
         ),
         button(tpe := "button", "Whole video", onClick --> { _ => applyLoop(VideoLoop.full(duration.now())) }),
-        span(color := "#555", child.text <-- loop.signal.map(r => VideoLoop.describe(r))),
+        form(
+          display.flex,
+          alignItems.center,
+          styleProp("gap") := "6px",
+          "Loop from ",
+          timeField(fromText, "Loop start"),
+          " to ",
+          timeField(toText, "Loop end"),
+          button(tpe := "submit", "Apply"),
+          onSubmit.preventDefault --> { _ => applyFields() },
+          loop.signal --> Observer[VideoLoop] { r => fromText.set(VideoLoop.clock(r.start)); toText.set(VideoLoop.clock(r.end)) }
+        ),
+        form(
+          display.flex,
+          alignItems.center,
+          styleProp("gap") := "6px",
+          "Go to ",
+          timeField(gotoText, "Go to time"),
+          button(tpe := "submit", "Go"),
+          onSubmit.preventDefault --> { _ => goTo() }
+        ),
         label(
           "Speed: ",
           select(
@@ -223,6 +270,7 @@ object VideoApp {
       MidiControls(midi, keyboardFallback = false),
       midi.events --> Observer[NoteEvent](onNote),
       windowEvents(_.onKeyDown) --> Observer[dom.KeyboardEvent](onKey),
+      windowEvents(_.onClick) --> Observer[dom.MouseEvent](dropFocus),
       onMountUnmountCallback(
         _ => {
           val id = dom.window.setInterval(() => tick(), TickMs.toDouble)
@@ -260,6 +308,6 @@ object VideoApp {
           )
         }
       ),
-      p(color := "#555", "On the computer: Space plays and pauses, Left and Right seek 5 seconds, Home goes to the loop start. Click the strip to seek, drag on it to choose a loop, drag its green and yellow ends to adjust.")
+      p(color := "#555", "On the computer: Space plays and pauses, Left and Right seek 5 seconds, the Go to box jumps to a time, the Loop from-to boxes set the loop by typing, Home goes to the loop start. Click the strip to seek, drag on it to choose a loop, drag its green and yellow ends to adjust.")
     )
 }

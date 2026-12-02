@@ -35,4 +35,13 @@ class VideoLoopSuite extends munit.FunSuite {
     assertEquals(VideoLoop.clock(65.3), "1:05.3")
     assertEquals(VideoLoop.describe(VideoLoop(65.3, 72.0)), "1:05.3 - 1:12.0 (6.7 s)")
   }
+
+  test("typed times: seconds or minutes:seconds") {
+    assertEquals(VideoLoop.parse("83.5"), Some(83.5))
+    assertEquals(VideoLoop.parse(" 1:23.5 "), Some(83.5))
+    assertEquals(VideoLoop.parse("2:05"), Some(125.0))
+    assertEquals(VideoLoop.parse("1:75"), None)
+    assertEquals(VideoLoop.parse("abc"), None)
+    assertEquals(VideoLoop.parse(""), None)
+  }
 }
