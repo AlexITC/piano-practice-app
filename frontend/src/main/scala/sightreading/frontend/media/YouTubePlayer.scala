@@ -1,5 +1,6 @@
 package sightreading.frontend.media
 
+import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.{Future, Promise}
 import scala.scalajs.js
 
@@ -29,7 +30,7 @@ final class YouTubePlayer(host: dom.Element, onFailure: Int => Unit) extends Pla
       p.cueVideoById(id)
       p.setPlaybackRate(rate)
       if (muted) p.mute() else p.unMute()
-    }(scala.concurrent.ExecutionContext.global)
+    }
   }
 
   /** The length once YouTube knows it; 0 before. */
