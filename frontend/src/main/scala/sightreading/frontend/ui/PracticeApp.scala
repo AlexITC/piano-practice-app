@@ -15,7 +15,7 @@ import sightreading.frontend.library.{SongFile, SongStore}
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, Gesture, InputMode, LibraryScan, LoopRange, LoopStart, MidiWriter, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, Take, TakeEvent, TrackMode, Velocity}
+import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, Gesture, HandSplit, InputMode, LibraryScan, LoopRange, LoopStart, MidiWriter, NoteLanguage, NoteNames, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, Take, TakeEvent, TrackMode, Velocity}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -34,6 +34,8 @@ object PracticeApp {
   def apply(): HtmlElement = {
     val songName = Option(new dom.URLSearchParams(dom.window.location.search).get("song")).filter(LibraryScan.isSafeName)
     val song = Var(Option.empty[Song])
+    // The song as read, before any split into hands.
+    var original = Option.empty[Song]
     // What was saved for the song that is open, and where new settings go.
     var store = Option.empty[SongStore]
     var saved = Map.empty[String, String]
@@ -60,7 +62,8 @@ object PracticeApp {
                     saved = settings
                   }
                   error.set(None)
-                  song.set(Some(s))
+                  original = Some(s)
+                  song.set(Some(HandSplit(s, SessionParams.splitOf(activeSettings(saved)))))
                 }
             case Left(e) => error.set(Some(e))
           }
@@ -109,7 +112,9 @@ object PracticeApp {
       },
       h1(cls := "sr-only", songName.fold("Practice from a MIDI file")(n => s"Practice: ${LibraryScan.title(n)}")),
       child <-- song.signal.combineWith(needAccess.signal).map {
-        case (Some(s), _) => session(s, songName, midi, synth, saved, store)
+        case (Some(s), _) =>
+          val split = original.filter(_.tracks.size == 1).map(raw => SplitControl(SessionParams.splitOf(activeSettings(saved)).filter(_ => s.tracks.size == 2), at => song.set(Some(HandSplit(raw, at)))))
+          session(s, songName, midi, synth, saved, store, split)
         case (None, Some(h)) =>
           div(
             p("The browser needs your permission to read the library folder again."),
@@ -148,14 +153,20 @@ object PracticeApp {
       )
     )
 
-  private def session(song: Song, songName: Option[String], midi: MidiInput, synth: Synth, saved: Map[String, String], store: Option[SongStore]): HtmlElement = {
+  /** Offered for a song with a single track: where it is split into hands now, and how to change that. */
+  private final case class SplitControl(at: Option[Int], change: Option[Int] => Unit)
+
+  /** A link with any setting reproduces exactly that; a bare address opens with what was saved for the song. */
+  private def activeSettings(saved: Map[String, String]): Map[String, String] = {
+    val linked = new dom.URLSearchParams(dom.window.location.search)
+    val fromLink = SessionParams.Keys.flatMap(k => Option(linked.get(k)).map(v => k -> v.take(40))).toMap
+    if (fromLink.nonEmpty) fromLink else saved
+  }
+
+  private def session(song: Song, songName: Option[String], midi: MidiInput, synth: Synth, saved: Map[String, String], store: Option[SongStore], split: Option[SplitControl]): HtmlElement = {
     val reducedMotion = dom.window.matchMedia("(prefers-reduced-motion: reduce)").matches
     val defaults = SessionParams.defaults(song, reducedMotion)
-    // A link can carry the settings; whatever is missing or invalid in it is the default.
-    val linked = new dom.URLSearchParams(dom.window.location.search)
-    // A link with any setting reproduces exactly that; a bare address opens with what was saved for the song.
-    val fromLink = SessionParams.Keys.flatMap(k => Option(linked.get(k)).map(v => k -> v.take(40))).toMap
-    val initial = SessionParams.decode(if (fromLink.nonEmpty) fromLink else saved, defaults, song)
+    val initial = SessionParams.decode(activeSettings(saved), defaults, song)
     val modes = Var(initial.modes.zipWithIndex.map((m, i) => i -> m).toMap)
     val loop = Var(initial.loop)
     val bpm = Var(initial.bpm)
@@ -398,13 +409,14 @@ object PracticeApp {
         synth.noteOff(pitch)
     }
 
+    val splitNow = split.flatMap(_.at)
     val state: Signal[SessionState] =
       Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal).map { (b, z, l, m, t, i, s, e) =>
-        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e)
+        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e, splitNow)
       }
 
     def snapshot(): SessionState =
-      SessionState(bpm.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now())
+      SessionState(bpm.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow)
     def savedText(s: SessionState): String = SavedSettings.render(SessionParams.encode(s, defaults, song))
 
     // The address bar follows the settings (without adding history entries), so a link reproduces them.
@@ -700,6 +712,26 @@ object PracticeApp {
             value <-- loopStart.signal.map(_.toString)
           )
         ),
+        split.toList.map { ctl =>
+          label(
+            "Hands: ",
+            select(
+              option(value := "", "One track"),
+              (HandSplit.Middle - 12 to HandSplit.Middle + 12).map(p => option(value := p.toString, s"Split at ${NoteNames.name(p, NoteLanguage.English)}")),
+              value := ctl.at.fold("")(_.toString),
+              inContext { el =>
+                onChange.mapToValue --> { v =>
+                  el.ref.blur()
+                  // The song is rebuilt with its new tracks and reads its settings again, so they are written first.
+                  val next = snapshot().copy(modes = defaults.modes, split = v.toIntOption)
+                  writeUrl(next)
+                  store.foreach(_.save(savedText(next)))
+                  ctl.change(v.toIntOption)
+                }
+              }
+            )
+          )
+        },
         button(
           tpe := "button",
           "Reset to defaults",

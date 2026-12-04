@@ -46,4 +46,11 @@ class SessionParamsSuite extends munit.FunSuite {
   test("a short tracks string only changes the tracks it names") {
     assertEquals(SessionParams.decode(Map("tracks" -> "h"), defaults, song).modes, Vector(TrackMode.Hidden, TrackMode.Auto))
   }
+
+  test("the split pitch is kept only when set and valid") {
+    assertEquals(SessionParams.splitOf(Map("split" -> "60")), Some(60))
+    assertEquals(SessionParams.splitOf(Map("split" -> "x")), None)
+    assertEquals(SessionParams.splitOf(Map("split" -> "500")), None)
+    assertEquals(SessionParams.splitOf(Map.empty), None)
+  }
 }
