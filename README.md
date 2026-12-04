@@ -5,7 +5,7 @@ Browser tools for practising piano, played on a real piano over MIDI. Three page
 - **Sight reading** (`index.html`): endless random sheet music that advances as you play.
 - **Practice a MIDI file** (`practice.html`): a Synthesia-style view with an 88-key keyboard and falling notes that wait for you.
 - **Song library** (`gallery.html`): a folder of your MIDI files shown as cards with covers; each opens in the practice page.
-- **Practice with a video** (`video.html`): a video file with a loop, speed, mute and the piano's lowest keys as a remote control (restart, previous/next section, half, double). The video waits at the loop start until you play any key. The file stays on your computer; the browser must be able to play its format.
+- **Practice with a video** (`video.html`): a video file with a loop, speed, mute and the piano's lowest keys as a remote control (restart, previous/next section, half, double). The video waits at the loop start until you play any key. The file stays on your computer; the browser must be able to play its format. A YouTube link works too (the player and Google's script load only once you open a link; some videos cannot be embedded).
 
 The app is frontend-only: a static site built from one Scala.js module. There is no server and no database; settings live in the browser (`localStorage`) or in the page URL. The pages load [PostHog](https://posthog.com) web analytics (EU cloud, `frontend/src/main/static/analytics.js`), which records page views. A `before_send` hook removes the query string and fragment from every URL first, so a song name or the settings in a link are not sent.
 
