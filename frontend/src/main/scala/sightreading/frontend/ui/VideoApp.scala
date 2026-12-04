@@ -8,10 +8,11 @@ import com.raquo.laminar.api.L.*
 import org.scalajs.dom
 
 import sightreading.frontend.input.{MidiInput, NoteEvent}
-import sightreading.shared.{ControlKeys, Gesture, VideoLoop}
+import sightreading.frontend.media.{FilePlayback, Playback, YouTubePlayer}
+import sightreading.shared.{ControlKeys, Gesture, VideoLoop, YouTubeLink}
 
 /**
- * A video from a file, with a loop and the piano's lowest keys as the remote control (the same gestures as the
+ * A video from a file or a YouTube link, with a loop and the piano's lowest keys as the remote control (the same gestures as the
  * practice page). The video waits at the start of the loop until a key is played, since there is no song to wait for.
  */
 object VideoApp {
@@ -22,12 +23,16 @@ object VideoApp {
   // Seconds before the loop end at which the video turns back, so a frame of the next part is not shown.
   private val EndMargin = 0.03
   private val SeekSeconds = 5.0
+  private val FileFailure = "This browser cannot play this file (its format or codec is not supported)."
+  private val TubeFailure = "YouTube cannot play this video here (it may be private, removed, or not allowed on other sites)."
   private val Gestures = Gesture.values.toSeq.filter(_ != Gesture.Record)
 
   def apply(): HtmlElement = {
     val midi = new MidiInput
     val fileName = Var("")
-    val failed = Var(false)
+    val failed = Var("")
+    val showTube = Var(false)
+    val linkText = Var("")
     val duration = Var(0.0)
     val loop = Var(VideoLoop(0.0, 0.0))
     val waitForKey = Var(true)
@@ -40,13 +45,25 @@ object VideoApp {
     var ticker = Option.empty[Int]
 
     val player = videoTag(
-      display.block,
+      display <-- showTube.signal.map(t => if (t) "none" else "block"),
       width := "100%",
       maxHeight := "70vh",
       backgroundColor := "#000",
-      onError.mapTo(true) --> failed.writer
+      onError.mapTo(FileFailure) --> failed.writer
     )
     val media = player.ref
+    val tubeBox = div(
+      display <-- showTube.signal.map(t => if (t) "block" else "none"),
+      width := "100%",
+      maxHeight := "70vh",
+      styleProp("aspect-ratio") := "16 / 9",
+      backgroundColor := "#000"
+    )
+    val file = new FilePlayback(media)
+    val tube = new YouTubePlayer(tubeBox.ref, code => failed.set(s"$TubeFailure (YouTube error $code)"))
+    var current: Playback = file
+    // A YouTube video is known only once its length is: the timer waits for it.
+    var awaitingLength = false
 
     def say(text: String): Unit = {
       notice.set(text)
@@ -55,14 +72,14 @@ object VideoApp {
 
     def play(): Unit = {
       waiting.set(false)
-      media.play().toOption.foreach(_.toFuture.onComplete {
-        case Failure(_) if !media.ended => say("The browser blocked the start: click the page once, then play again")
-        case _                          => ()
-      })
+      current.play().onComplete {
+        case Failure(_) if !current.ended => say("The browser blocked the start: click the page once, then play again")
+        case _                            => ()
+      }
     }
-    def pause(): Unit = media.pause()
+    def pause(): Unit = current.pause()
     def toStart(): Unit = {
-      media.currentTime = loop.now().start
+      current.seek(loop.now().start)
       if (waitForKey.now()) {
         pause()
         waiting.set(true)
@@ -76,19 +93,44 @@ object VideoApp {
       case Some(r) => applyLoop(r); say(s"Loop: ${VideoLoop.describe(r)}")
       case None    => say(none)
     }
-    def toggle(): Unit = if (media.paused || media.ended) play() else pause()
+    def toggle(): Unit = if (current.playing) pause() else play()
 
-    def load(file: dom.File): Unit = {
+    def load(picked: dom.File): Unit = {
       objectUrl.foreach(dom.URL.revokeObjectURL)
-      val url = dom.URL.createObjectURL(file)
+      val url = dom.URL.createObjectURL(picked)
       objectUrl = Some(url)
-      fileName.set(file.name)
-      failed.set(false)
+      current.pause()
+      current = file
+      showTube.set(false)
+      awaitingLength = false
+      fileName.set(picked.name)
+      failed.set("")
       duration.set(0.0)
       media.src = url
     }
 
-    val bar: LoopBar = new LoopBar(() => duration.now(), () => loop.now(), applyLoop, t => media.currentTime = t)
+    def opened(length: Double): Unit = {
+      duration.set(length)
+      loop.set(VideoLoop.full(length))
+      current.seek(0)
+      waiting.set(waitForKey.now())
+    }
+
+    def loadLink(): Unit = YouTubeLink.videoId(linkText.now()) match {
+      case None => say("That is not a YouTube address")
+      case Some(id) =>
+        current.pause()
+        current = tube
+        showTube.set(true)
+        fileName.set("YouTube")
+        failed.set("")
+        duration.set(0.0)
+        waiting.set(false)
+        awaitingLength = true
+        tube.load(id)
+    }
+
+    val bar: LoopBar = new LoopBar(() => duration.now(), () => loop.now(), applyLoop, t => current.seek(t))
 
     def onGesture(g: Gesture): Unit = {
       val d = duration.now()
@@ -115,16 +157,21 @@ object VideoApp {
         detector = next
         fired.foreach(onGesture)
         val r = loop.now()
-        if ((!media.paused || media.ended) && media.currentTime >= r.end - EndMargin) toStart()
-        bar.draw(media.currentTime)
+        if ((current.playing || current.ended) && current.time >= r.end - EndMargin) toStart()
+        if (waiting.now() && current.playing) waiting.set(false)
+        bar.draw(current.time)
+      }
+      if (awaitingLength && tube.duration > 0) {
+        awaitingLength = false
+        opened(tube.duration)
       }
       if (notice.now().nonEmpty && now > noticeUntil) notice.set("")
     }
 
     val status: Signal[String] = Signal.combine(fileName.signal, failed.signal, duration.signal, waiting.signal, notice.signal).map {
-      case (_, true, _, _, _)         => "This browser cannot play this file (its format or codec is not supported)."
-      case ("", _, _, _, _)           => "Choose a video file."
+      case (_, f, _, _, _) if f.nonEmpty => f
       case (_, _, _, _, n) if n.nonEmpty => n
+      case ("", _, _, _, _)           => "Choose a video file or open a YouTube link."
       case (_, _, _, true, _)         => "Press any key on the piano (or Space) to start."
       case _                          => ""
     }
@@ -151,7 +198,7 @@ object VideoApp {
       }
     }
     def goTo(): Unit = VideoLoop.parse(gotoText.now()) match {
-      case Some(t) if duration.now() > 0 => media.currentTime = math.min(t, duration.now()); gotoText.set("")
+      case Some(t) if duration.now() > 0 => current.seek(math.min(t, duration.now())); gotoText.set("")
       case _                             => say("Type a time as seconds or minutes:seconds")
     }
     def timeField(text: Var[String], name: String) = input(
@@ -162,7 +209,7 @@ object VideoApp {
     )
     def onKey(ev: dom.KeyboardEvent): Unit =
       if (duration.now() > 0 && !editing(ev) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-        def seek(by: Double): Unit = { ev.preventDefault(); media.currentTime = math.min(math.max(media.currentTime + by, 0.0), duration.now()) }
+        def seek(by: Double): Unit = { ev.preventDefault(); current.seek(math.min(math.max(current.time + by, 0.0), duration.now())) }
         ev.key match {
           case " "          => ev.preventDefault(); toggle()
           case "ArrowLeft"  => seek(-SeekSeconds)
@@ -174,13 +221,9 @@ object VideoApp {
 
     div(
       player.amend(
-        onLoadedMetadata --> { _ =>
-          duration.set(media.duration)
-          loop.set(VideoLoop.full(media.duration))
-          media.currentTime = 0
-          waiting.set(waitForKey.now())
-        }
+        onLoadedMetadata --> { _ => if (current eq file) opened(media.duration) }
       ),
+      tubeBox,
       bar.element,
       div(
         marginTop := "8px",
@@ -199,19 +242,28 @@ object VideoApp {
             }
           )
         ),
+        form(
+          display.flex,
+          alignItems.center,
+          styleProp("gap") := "6px",
+          "or a YouTube link ",
+          input(tpe := "text", width := "16em", aria.label := "YouTube link", controlled(value <-- linkText.signal, onInput.mapToValue --> linkText.writer)),
+          button(tpe := "submit", "Open"),
+          onSubmit.preventDefault --> { _ => loadLink() }
+        ),
         button(tpe := "button", child.text <-- waiting.signal.map(w => if (w) "Start" else "Play / pause"), onClick --> { _ => toggle() }),
         button(
           tpe := "button",
           "Loop starts here",
           title := "Make the current position the start of the loop",
-          onClick --> { _ => applyLoop(VideoLoop.clamp(math.min(media.currentTime, loop.now().end - VideoLoop.MinLength), loop.now().end, duration.now())) }
+          onClick --> { _ => applyLoop(VideoLoop.clamp(math.min(current.time, loop.now().end - VideoLoop.MinLength), loop.now().end, duration.now())) }
         ),
         button(
           tpe := "button",
           "Loop ends here",
           title := "Make the current position the end of the loop",
           onClick --> { _ =>
-            val p = media.currentTime
+            val p = current.time
             loop.set(VideoLoop.clamp(loop.now().start, math.max(p, loop.now().start + VideoLoop.MinLength), duration.now()))
           }
         ),
@@ -245,13 +297,14 @@ object VideoApp {
             inContext { el =>
               onChange.mapToValue --> { v =>
                 el.ref.blur()
-                media.playbackRate = v.toDouble
+                file.setRate(v.toDouble)
+                tube.setRate(v.toDouble)
               }
             }
           )
         ),
         label(
-          input(tpe := "checkbox", onChange.mapToChecked --> { m => media.muted = m }),
+          input(tpe := "checkbox", onChange.mapToChecked --> { m => file.setMuted(m); tube.setMuted(m) }),
           " Mute the video",
           title := "Practice along with the piano alone"
         ),
