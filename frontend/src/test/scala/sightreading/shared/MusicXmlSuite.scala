@@ -223,4 +223,19 @@ class MusicXmlSuite extends munit.FunSuite {
     assertEquals(song.tracks.head.notes.map(_.start), Vector(0, 0))
     assert(song.tracks.forall(t => t.notes.forall(_.track == t.index)))
   }
+
+  test("an implicit pickup measure with a leading rest and a backup keeps its eighths as separate wait-mode steps") {
+    val rest = "<note><rest/><duration>1</duration><voice>1</voice><staff>1</staff></note>"
+    def eighth(step: String, alter: Int) =
+      s"<note><pitch><step>$step</step><alter>$alter</alter><octave>4</octave></pitch><duration>1</duration><voice>1</voice><staff>1</staff></note>"
+    val leftRest = "<backup><duration>4</duration></backup><note><rest/><duration>4</duration><voice>5</voice><staff>2</staff></note>"
+    val pickup = measure(0, rest + eighth("A", 0) + eighth("G", 1) + eighth("F", 0) + leftRest,
+      "<attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>", " implicit=\"yes\"")
+    val first = measure(1, note("E", 4, 4) + leftRest)
+    val song = parse(score(pickup + first))
+    val notes = song.tracks.head.notes
+    assertEquals(notes.map(n => (n.pitch, n.start)), Vector((69, 5), (68, 6), (65, 7), (64, 8)))
+    val chords = Practice.chords(notes, song.ppq)
+    assertEquals(chords.map(_.pitches), Vector(Set(69), Set(68), Set(65), Set(64)))
+  }
 }
