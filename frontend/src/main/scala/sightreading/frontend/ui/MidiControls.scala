@@ -4,48 +4,79 @@ import com.raquo.laminar.api.L.*
 import org.scalajs.dom
 
 import sightreading.frontend.input.MidiInput
-import sightreading.shared.MidiText
+import sightreading.shared.{MidiStatus, MidiText}
 
 object MidiControls {
 
+  private val firefox: Boolean = MidiText.isFirefox(dom.window.navigator.userAgent)
+
+  /** Connects on mount and keeps the device list current. Attach it once, to an element that is always mounted. */
+  def connection(midi: MidiInput): Modifier[HtmlElement] = Seq(midi.bindings, onMountCallback(_ => midi.connect()))
+
+  def message(midi: MidiInput, keyboardFallback: Boolean): Signal[String] =
+    midi.status.combineWith(midi.devices, midi.selected).map((st, d, sel) => MidiText.message(st, d, sel, keyboardFallback, firefox))
+
   /** Status line, a "Try again" button after a denial, and a device picker for several devices. Connects on mount. The virtual keyboard works whatever happens here. */
-  def apply(midi: MidiInput, keyboardFallback: Boolean = true): HtmlElement = {
-    val firefox = MidiText.isFirefox(dom.window.navigator.userAgent)
+  def apply(midi: MidiInput, keyboardFallback: Boolean = true): HtmlElement =
     div(
       marginTop := "12px",
-      midi.bindings,
-      onMountCallback(_ => midi.connect()),
-      button(
-        tpe := "button",
-        "Try again",
-        display <-- midi.status.map(st => if (MidiText.showRetry(st, firefox)) "inline-block" else "none"),
-        onClick --> { _ => midi.connect(retry = true) }
-      ),
-      label(
-        display <-- midi.devices.map(d => if (MidiText.showPicker(d)) "inline-block" else "none"),
-        "MIDI device: ",
-        select(
-          maxWidth := "20em",
-          // A focused SELECT swallows the computer-key shortcuts, so drop focus after a change.
-          inContext { el =>
-            onChange.mapToValue --> { v =>
-              el.ref.blur()
-              midi.select(Option(v).filter(_.nonEmpty))
-            }
-          },
-          option(value := "", "No device selected"),
-          children <-- midi.devices.map(_.map(d => option(value := d.id, d.name))),
-          // Re-assert the value after the options (re)render, so it follows `selected` including auto-select.
-          value <-- midi.selected.combineWith(midi.devices).map { case (sel, _) => sel.getOrElse("") }
-        )
-      ),
-      span(
-        marginLeft := "12px",
-        color := "#666",
-        role := "status",
-        aria.live := "polite",
-        child.text <-- midi.status.combineWith(midi.devices, midi.selected).map((st, d, sel) => MidiText.message(st, d, sel, keyboardFallback, firefox))
+      connection(midi),
+      tryAgain(midi),
+      picker(midi),
+      statusText(midi, keyboardFallback).amend(marginLeft := "12px")
+    )
+
+  def tryAgain(midi: MidiInput): HtmlElement =
+    button(
+      tpe := "button",
+      "Try again",
+      title := "Look for your piano again after plugging it in or allowing access.",
+      display <-- midi.status.map(st => if (MidiText.showRetry(st, firefox)) "inline-block" else "none"),
+      onClick --> { _ => midi.connect(retry = true) }
+    )
+
+  def picker(midi: MidiInput): HtmlElement =
+    label(
+      title := "Choose which MIDI device to play with.",
+      display <-- midi.devices.map(d => if (MidiText.showPicker(d)) "inline-block" else "none"),
+      "MIDI device: ",
+      select(
+        maxWidth := "20em",
+        // A focused SELECT swallows the computer-key shortcuts, so drop focus after a change.
+        inContext { el =>
+          onChange.mapToValue --> { v =>
+            el.ref.blur()
+            midi.select(Option(v).filter(_.nonEmpty))
+          }
+        },
+        option(value := "", "No device selected"),
+        children <-- midi.devices.map(_.map(d => option(value := d.id, d.name))),
+        // Re-assert the value after the options (re)render, so it follows `selected` including auto-select.
+        value <-- midi.selected.combineWith(midi.devices).map { case (sel, _) => sel.getOrElse("") }
       )
+    )
+
+  def statusText(midi: MidiInput, keyboardFallback: Boolean): HtmlElement =
+    span(
+      color := "#666",
+      title := "Whether the browser can see your piano.",
+      role := "status",
+      aria.live := "polite",
+      child.text <-- message(midi, keyboardFallback)
+    )
+
+  /** A small dot: green while a device is connected, red otherwise, with the full status as its tooltip. Also connects, so keep it mounted. */
+  def dot(midi: MidiInput, keyboardFallback: Boolean): HtmlElement = {
+    val connected = midi.status.combineWith(midi.devices, midi.selected).map { (st, d, sel) =>
+      st == MidiStatus.Ready && sel.exists(id => d.exists(_.id == id))
+    }
+    span(
+      cls := "midi-dot",
+      role := "img",
+      connection(midi),
+      backgroundColor <-- connected.map(c => if (c) "#2eaa5a" else "#e5484d"),
+      title <-- message(midi, keyboardFallback),
+      aria.label <-- message(midi, keyboardFallback)
     )
   }
 }
