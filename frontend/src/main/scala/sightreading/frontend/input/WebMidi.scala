@@ -18,6 +18,14 @@ private[input] object WebMidi {
   }
 
   @js.native
+  trait MIDIOutputPort extends js.Object {
+    val id: String = js.native
+    val name: String = js.native // may be null
+    val state: String = js.native // "connected" | "disconnected"
+    def send(data: js.Array[Int]): Unit = js.native
+  }
+
+  @js.native
   trait MIDIMessageEvent extends dom.Event {
     val data: js.typedarray.Uint8Array = js.native
   }
@@ -26,6 +34,9 @@ private[input] object WebMidi {
   trait MIDIAccess extends js.Object {
     /** A Map-like of id -> MIDIInputPort; read it through [[WebMidi.inputs]]. */
     val inputs: js.Dynamic = js.native
+
+    /** A Map-like of id -> MIDIOutputPort; read it through [[WebMidi.outputs]]. */
+    val outputs: js.Dynamic = js.native
   }
 
   def isSupported: Boolean =
@@ -45,6 +56,14 @@ private[input] object WebMidi {
     js.Dynamic.global.Array
       .from(access.inputs.values())
       .asInstanceOf[js.Array[MIDIInputPort]]
+      .toList
+      .filter(_.state == "connected")
+
+  /** The currently connected output ports. */
+  def outputs(access: MIDIAccess): List[MIDIOutputPort] =
+    js.Dynamic.global.Array
+      .from(access.outputs.values())
+      .asInstanceOf[js.Array[MIDIOutputPort]]
       .toList
       .filter(_.state == "connected")
 

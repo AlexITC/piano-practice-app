@@ -31,6 +31,15 @@ final class MidiInput extends NoteInput {
   private var userChoseNone = false
   private var disposed = false
 
+  // Told after the device list or the chosen device changed, so [[MidiOutput]] can follow.
+  private[input] var onChange: () => Unit = () => ()
+
+  private[input] def midiAccess: Option[WebMidi.MIDIAccess] = access
+
+  /** The name of the device being listened to. */
+  private[input] def selectedName: Option[String] =
+    selectedVar.now().flatMap(id => devicesVar.now().find(_.id == id)).map(_.name)
+
   def events: EventStream[NoteEvent] = bus.events
 
   /** What the player does, with key velocity and the sustain pedal, for recording. */
@@ -95,6 +104,7 @@ final class MidiInput extends NoteInput {
       listening = Some(port)
       selectedVar.set(Some(wanted))
     }
+    onChange()
   }
 
   /** Rebuild the device list from the browser's, keeping the chosen device while it is still there. */
@@ -115,6 +125,7 @@ final class MidiInput extends NoteInput {
         )
       if (next.isDefined && preferred.isEmpty) preferred = next
       if (next != listening.map(_.id)) listen(next)
+      onChange()
     }
 
   private def onMessage(ev: WebMidi.MIDIMessageEvent): Unit = {

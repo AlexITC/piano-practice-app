@@ -5,7 +5,8 @@ import scala.util.Try
 import com.raquo.laminar.api.L.*
 import org.scalajs.dom
 
-import sightreading.shared.{Bars, ControlKeys, EffectIntensity, EffectTheme, Gesture, HandSplit, LoopRange, LoopStart, NoteLanguage, NoteNames, SessionParams, Song, Take, TrackMode}
+import sightreading.frontend.input.{MidiInput, MidiOutput}
+import sightreading.shared.{Bars, ControlKeys, EffectIntensity, EffectTheme, Gesture, HandSplit, LoopRange, LoopStart, NoteLanguage, NoteNames, SessionParams, Song, SoundOutput, Take, TrackMode}
 
 /**
  * The practice page's controls as small views, so that a shell (today the single bar with a settings popover, see
@@ -34,6 +35,8 @@ object PracticeControls {
       loopStart: Var[LoopStart],
       easy: Var[Boolean],
       fingers: Var[Boolean],
+      output: Var[SoundOutput],
+      midiOut: MidiOutput,
       listening: Var[Boolean],
       paused: Var[Boolean],
       hasFingers: Boolean,
@@ -337,13 +340,30 @@ object PracticeControls {
     )
 
   /** What you hear and play: Piano sound, the MIDI device and its status, the piano credit. Mute stays on the bar. */
-  def soundGroup(sound: SoundControls.Model, midi: sightreading.frontend.input.MidiInput): HtmlElement =
+  def soundGroup(c: Ctx, sound: SoundControls.Model, midi: MidiInput): HtmlElement =
     rows(
       row(SoundControls.pianoBox(sound), caption("Off gives a plain synth sound, to tell if an oddity comes from the samples.")),
       row(
         MidiControls.picker(midi),
         MidiControls.statusText(midi, keyboardFallback = false),
         MidiControls.tryAgain(midi)
+      ),
+      row(
+        label(
+          title := "Where the song's own sound goes. MIDI sends it to your piano, so you hear it in headphones plugged into the piano. It needs the piano to accept MIDI over USB. With the piano's local control on, it may sound twice, but only for notes you play yourself. Mute silences the choice.",
+          "Sound output ",
+          select(
+            inContext { el =>
+              onChange.mapToValue --> { v =>
+                el.ref.blur()
+                c.output.set(SoundOutput.parse(Some(v)))
+              }
+            },
+            SoundOutput.values.toSeq.map(o => option(value := o.param, o.label)),
+            value <-- c.output.signal.map(_.param)
+          )
+        ),
+        MidiControls.outputPicker(c.midiOut)
       ),
       row(SoundControls.credit.amend(cls := "credit"))
     )

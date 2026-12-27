@@ -16,12 +16,13 @@ final case class SessionState(
     loopStart: LoopStart,
     easy: Boolean,
     split: Option[Int] = None,
-    fingers: Boolean = true
+    fingers: Boolean = true,
+    output: SoundOutput = SoundOutput.Speakers
 )
 
 /**
  * The practice page's settings as query parameters: `bpm`, `zoom`, `from` and `to` (bar.beat), `tracks` (one of
- * p, a, h per track for practise, plays itself, hidden), `fx`, `level` (effect intensity), `start` (`wait`), `easy` (`1`) and `split` (a pitch: the song's only track is split into hands there) and `fingers` (`0` hides the fingering a score carries). Only what differs from the defaults is written,
+ * p, a, h per track for practise, plays itself, hidden), `fx`, `level` (effect intensity), `start` (`wait`), `easy` (`1`) and `split` (a pitch: the song's only track is split into hands there) and `fingers` (`0` hides the fingering a score carries) and `out` (where the song's own sound goes: `midi`, `both` or `none`; speakers by default). Only what differs from the defaults is written,
  * and anything invalid in a link falls back to its default. Pure.
  */
 object SessionParams {
@@ -32,7 +33,7 @@ object SessionParams {
   val MaxZoom = 300
   val DefaultZoom = 120
 
-  val Keys: Vector[String] = Vector("bpm", "zoom", "from", "to", "tracks", "fx", "level", "start", "easy", "split", "fingers")
+  val Keys: Vector[String] = Vector("bpm", "zoom", "from", "to", "tracks", "fx", "level", "start", "easy", "split", "fingers", "out")
 
   private val letters = Map[TrackMode, Char](TrackMode.Practice -> 'p', TrackMode.Auto -> 'a', TrackMode.Hidden -> 'h')
   private val modeOf = letters.map(_.swap)
@@ -63,7 +64,8 @@ object SessionParams {
         Option.when(state.loopStart != defaults.loopStart)("start" -> "wait"),
         Option.when(state.easy != defaults.easy)("easy" -> "1"),
         Option.when(state.split != defaults.split)("split" -> state.split.fold("")(_.toString)).filter(_._2.nonEmpty),
-        Option.when(state.fingers != defaults.fingers)("fingers" -> (if (state.fingers) "1" else "0"))
+        Option.when(state.fingers != defaults.fingers)("fingers" -> (if (state.fingers) "1" else "0")),
+        Option.when(state.output != defaults.output)("out" -> state.output.param)
       ).flatten
 
   def decode(query: Map[String, String], defaults: SessionState, song: Song): SessionState = {
@@ -90,7 +92,8 @@ object SessionParams {
         case Some("0") => false
         case Some("1") => true
         case _         => defaults.fingers
-      }
+      },
+      query.get("out").map(v => SoundOutput.parse(Some(v))).getOrElse(defaults.output)
     )
   }
 

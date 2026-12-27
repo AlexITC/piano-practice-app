@@ -3,7 +3,7 @@ package sightreading.frontend.ui
 import com.raquo.laminar.api.L.*
 import org.scalajs.dom
 
-import sightreading.frontend.input.MidiInput
+import sightreading.frontend.input.{MidiInput, MidiOutput}
 import sightreading.shared.{MidiStatus, MidiText}
 
 object MidiControls {
@@ -53,6 +53,25 @@ object MidiControls {
         children <-- midi.devices.map(_.map(d => option(value := d.id, d.name))),
         // Re-assert the value after the options (re)render, so it follows `selected` including auto-select.
         value <-- midi.selected.combineWith(midi.devices).map { case (sel, _) => sel.getOrElse("") }
+      )
+    )
+
+  /** Which MIDI output the app's own sound goes to; only shown when there is more than one. */
+  def outputPicker(out: MidiOutput): HtmlElement =
+    label(
+      title := "Choose which MIDI output receives the song's sound. It is picked by the name of your piano when it can be.",
+      display <-- out.devices.map(d => if (MidiText.showPicker(d)) "inline-block" else "none"),
+      "MIDI output: ",
+      select(
+        maxWidth := "20em",
+        inContext { el =>
+          onChange.mapToValue --> { v =>
+            el.ref.blur()
+            out.select(Option(v).filter(_.nonEmpty))
+          }
+        },
+        children <-- out.devices.map(_.map(d => option(value := d.id, d.name))),
+        value <-- out.selected.combineWith(out.devices).map { case (sel, _) => sel.getOrElse("") }
       )
     )
 
