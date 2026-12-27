@@ -44,9 +44,9 @@ final case class Practice(chords: Vector[Chord], index: Int, position: Double, h
 
 object Practice {
 
-  /** Notes starting within a thirty-second of each other count as one chord (hands rarely line up exactly). */
+  /** Notes starting within a thirty-second of each other count as one chord (hands rarely line up exactly); at a coarse tick rate (MusicXML with small divisions) only identical starts do. */
   def chords(notes: Seq[SongNote], ppq: Int): Vector[Chord] = {
-    val tolerance = math.max(ppq / 32, 1)
+    val tolerance = ppq / 32
     val sorted = notes.sortBy(_.start).toVector
     val groups = sorted.foldLeft(Vector.empty[Chord]) { (acc, n) =>
       acc.lastOption match {
