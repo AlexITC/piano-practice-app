@@ -13,10 +13,10 @@ import org.scalajs.dom
 import sightreading.frontend.audio.Synth
 import sightreading.frontend.ui.PracticeControls.TakeEntry
 import sightreading.frontend.library.{SongFile, SongStore}
-import sightreading.frontend.input.{MidiInput, NoteEvent}
+import sightreading.frontend.input.{MidiInput, MidiOutput, NoteEvent}
 import sightreading.frontend.library.Library
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, Gesture, HandSplit, InputMode, LibraryScan, LoopRange, LoopStart, MidiWriter, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, Take, TakeEvent, TrackMode, Velocity}
+import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, Gesture, HandSplit, InputMode, LibraryScan, LoopRange, LoopStart, MidiWriter, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, SoundOutput, Song, SongNote, Take, TakeEvent, TrackMode, Velocity}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -43,6 +43,9 @@ object PracticeApp {
     val needAccess = Var(Option.empty[Library.Handle])
     val midi = new MidiInput
     val synth = new Synth
+    val midiOut = new MidiOutput(midi)
+    // Closing the page must not leave a note held on the piano.
+    dom.window.addEventListener("pagehide", (_: dom.Event) => midiOut.allOff())
     List("pointerdown", "keydown", "touchstart", "click").foreach { name =>
       dom.window.addEventListener(name, (_: dom.Event) => synth.start(), true)
     }
@@ -114,7 +117,7 @@ object PracticeApp {
       child <-- song.signal.combineWith(needAccess.signal).map {
         case (Some(s), _) =>
           val split = original.filter(_.tracks.size == 1).map(raw => SplitControl(SessionParams.splitOf(activeSettings(saved)).filter(_ => s.tracks.size == 2), at => song.set(Some(HandSplit(raw, at)))))
-          session(s, songName, midi, synth, saved, store, split)
+          session(s, songName, midi, midiOut, synth, saved, store, split)
         case (None, Some(h)) =>
           div(
             p("The browser needs your permission to read the library folder again."),
@@ -163,7 +166,7 @@ object PracticeApp {
     if (fromLink.nonEmpty) fromLink else saved
   }
 
-  private def session(song: Song, songName: Option[String], midi: MidiInput, synth: Synth, saved: Map[String, String], store: Option[SongStore], split: Option[SplitControl]): HtmlElement = {
+  private def session(song: Song, songName: Option[String], midi: MidiInput, midiOut: MidiOutput, synth: Synth, saved: Map[String, String], store: Option[SongStore], split: Option[SplitControl]): HtmlElement = {
     val reducedMotion = dom.window.matchMedia("(prefers-reduced-motion: reduce)").matches
     val defaults = SessionParams.defaults(song, reducedMotion)
     val initial = SessionParams.decode(activeSettings(saved), defaults, song)
@@ -184,6 +187,24 @@ object PracticeApp {
     val shortcutsOpen = Var(false)
     val settingsOpen = Var(false)
     val sound = new SoundControls.Model(synth)
+    val output = Var(initial.output)
+    // The app's own sound goes where the output setting says; the learner's own keys never go to MIDI.
+    def silence(): Unit = {
+      synth.allOff()
+      midiOut.allOff()
+    }
+    def appOn(pitch: Int, velocity: Int = Velocity.Default): Unit = {
+      if (output.now().speakers) synth.noteOn(pitch, InputMode.Midi, velocity)
+      if (output.now().midi && !sound.muted.now()) midiOut.noteOn(pitch, velocity)
+    }
+    def appOff(pitch: Int): Unit = {
+      if (output.now().speakers) synth.noteOff(pitch)
+      midiOut.noteOff(pitch)
+    }
+    def appSustain(down: Boolean): Unit = {
+      if (output.now().speakers) synth.setSustain(down)
+      if (!down || (output.now().midi && !sound.muted.now())) midiOut.sustain(down)
+    }
     // True while a run waits at its beginning for the learner's first key.
     val holding = Var(false)
     // Listen: every track plays by itself and nothing waits. Practise: the wait mode. A song from the library opens
@@ -230,7 +251,7 @@ object PracticeApp {
       stalled = false
       pendingStrikes = Vector.empty
       effects.clear()
-      synth.allOff()
+      silence()
       holding.set(!listening.now() && loopStart.now() == LoopStart.WaitForKey)
     }
     restart(true)
@@ -252,13 +273,13 @@ object PracticeApp {
       stalled = false
       pendingStrikes = Vector.empty
       effects.clear()
-      synth.allOff()
+      silence()
     }
 
     def togglePause(): Unit = {
       val next = !paused.now()
       paused.set(next)
-      if (next) synth.allOff()
+      if (next) silence()
     }
 
     // The paused position, to the nearest beat, becomes one end of the loop.
@@ -307,16 +328,16 @@ object PracticeApp {
     var velocities = Map.empty[Int, Int]
 
     def stopReplay(): Unit = if (replay.isDefined) {
-      replayHeld.foreach(synth.noteOff)
+      replayHeld.foreach(appOff)
       replayHeld = Set.empty
-      synth.setSustain(false)
+      appSustain(false)
       replay = None
       replayNumber.set(None)
     }
 
     def startReplay(e: TakeEntry): Unit = {
       stopReplay()
-      synth.allOff()
+      silence()
       replay = Some(Replaying(e.number, e.take.events.toList, dom.window.performance.now()))
       replayNumber.set(Some(e.number))
     }
@@ -356,9 +377,9 @@ object PracticeApp {
       replay.foreach { r =>
         val (due, rest) = r.pending.span(_.ms <= now - r.startedAt)
         due.foreach(_.played match {
-          case Played.NoteOn(p, v) => replayHeld += p; synth.noteOn(p, InputMode.Midi, v)
-          case Played.NoteOff(p)   => replayHeld -= p; synth.noteOff(p)
-          case Played.Pedal(down)  => synth.setSustain(down)
+          case Played.NoteOn(p, v) => replayHeld += p; appOn(p, v)
+          case Played.NoteOff(p)   => replayHeld -= p; appOff(p)
+          case Played.Pedal(down)  => appSustain(down)
         })
         if (rest.isEmpty) stopReplay() else replay = Some(r.copy(pending = rest))
       }
@@ -415,12 +436,12 @@ object PracticeApp {
 
     val splitNow = split.flatMap(_.at)
     val state: Signal[SessionState] =
-      Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal, fingers.signal).map { (b, z, l, m, t, i, s, e, fg) =>
-        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e, splitNow, fg)
+      Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal, fingers.signal.combineWith(output.signal)).map { (b, z, l, m, t, i, s, e, fo) =>
+        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e, splitNow, fo._1, fo._2)
       }
 
     def snapshot(): SessionState =
-      SessionState(bpm.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow, fingers.now())
+      SessionState(bpm.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow, fingers.now(), output.now())
     def savedText(s: SessionState): String = SavedSettings.render(SessionParams.encode(s, defaults, song))
 
     // The address bar follows the settings (without adding history entries), so a link reproduces them.
@@ -443,6 +464,7 @@ object PracticeApp {
       loopStart.set(defaults.loopStart)
       easy.set(defaults.easy)
       fingers.set(defaults.fingers)
+      output.set(defaults.output)
       restart(true)
     }
 
@@ -492,12 +514,12 @@ object PracticeApp {
         val after = practice.position
         val waiting = practice.current.exists(c => after >= c.tick)
         AutoPlay.events(autoNotes, before, after).foreach {
-          case PitchEvent.On(p)  => synth.noteOn(p, InputMode.Midi)
-          case PitchEvent.Off(p) => synth.noteOff(p)
+          case PitchEvent.On(p)  => appOn(p)
+          case PitchEvent.Off(p) => appOff(p)
         }
         AutoPlay.starts(autoNotes, before, after).foreach(n => pendingStrikes :+= (n.pitch -> n.track))
         // While the song waits for the learner, whatever played by itself goes quiet instead of droning on.
-        if (waiting && !stalled) synth.allOff()
+        if (waiting && !stalled) silence()
         stalled = waiting
         if (listening.now()) {
           if (after >= song.lengthTicks) restart(false, Some(-(LeadBeats * song.beatTicks).toDouble))
@@ -634,6 +656,8 @@ object PracticeApp {
       loopStart = loopStart,
       easy = easy,
       fingers = fingers,
+      output = output,
+      midiOut = midiOut,
       listening = listening,
       paused = paused,
       hasFingers = hasFingers,
@@ -672,6 +696,9 @@ object PracticeApp {
 
     div(
       midi.events --> Observer[NoteEvent](onNote),
+      // Switching the output or muting must not leave a note sounding where it no longer belongs.
+      output.signal.changes --> Observer[SoundOutput](_ => silence()),
+      sound.muted.signal.changes --> Observer[Boolean](_ => midiOut.allOff()),
       midi.played --> Observer[Played] { p =>
         p match {
           case Played.NoteOn(pitch, v) => velocities += pitch -> v
@@ -692,6 +719,7 @@ object PracticeApp {
         dom.window.removeEventListener("keydown", stopOnKey, true)
         dom.window.removeEventListener("pointerdown", stopOnPointer, true)
         stopReplay()
+        silence()
         takes.now().foreach(e => dom.URL.revokeObjectURL(e.url))
         running = false
         ticker.foreach(_.terminate())

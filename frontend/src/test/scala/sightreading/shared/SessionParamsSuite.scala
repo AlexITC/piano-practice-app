@@ -60,4 +60,16 @@ class SessionParamsSuite extends munit.FunSuite {
     assert(!SessionParams.decode(Map("fingers" -> "0"), d, Song(480, Vector(SongTrack(0, "t", notes)), 100, 4, 480)).fingers)
     assertEquals(SessionParams.encode(d.copy(fingers = false), d, Song(480, Vector(SongTrack(0, "t", notes)), 100, 4, 480)), Vector("fingers" -> "0"))
   }
+
+  test("the sound output is written only when it is not the speakers, and invalid values fall back") {
+    assertEquals(SessionParams.encode(defaults, defaults, song), Vector.empty[(String, String)])
+    assertEquals(defaults.output, SoundOutput.Speakers)
+    SoundOutput.values.filter(_ != SoundOutput.Speakers).foreach { o =>
+      val pairs = SessionParams.encode(defaults.copy(output = o), defaults, song)
+      assertEquals(pairs, Vector("out" -> o.param))
+      assertEquals(SessionParams.decode(pairs.toMap, defaults, song).output, o)
+    }
+    assertEquals(SessionParams.decode(Map("out" -> "bluetooth"), defaults, song).output, SoundOutput.Speakers)
+    assertEquals(SavedSettings.parse("out=both&x=1"), Map("out" -> "both"))
+  }
 }

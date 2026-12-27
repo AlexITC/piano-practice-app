@@ -33,7 +33,7 @@ object SingleBarShell {
       PracticeControls.blurButtons,
       section("Practice", "How the song waits", PracticeControls.practiceGroup(c)),
       section("Look", "How it is drawn", PracticeControls.lookGroup(c)),
-      section("Sound and MIDI", "What you hear and play", PracticeControls.soundGroup(sound, midi)),
+      section("Sound and MIDI", "What you hear and play", PracticeControls.soundGroup(c, sound, midi)),
       section("Loop", "Exact positions", PracticeControls.loopGroup(c)),
       section("Tools", "Recording, shortcuts, saving", PracticeControls.toolsGroup(c))
     )
