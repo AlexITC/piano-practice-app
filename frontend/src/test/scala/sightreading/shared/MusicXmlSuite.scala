@@ -139,10 +139,105 @@ class MusicXmlSuite extends munit.FunSuite {
     assertEquals(parse(xml).tracks.map(_.name), Vector("Violin", "Cello"))
   }
 
-  test("grace notes, cue notes and unpitched notes are not played") {
-    val body = "<note><grace/><pitch><step>D</step><octave>4</octave></pitch></note>" + note("C", 4, 2, "<cue/>") +
+  test("cue notes and unpitched notes are not played") {
+    val body = note("C", 4, 2, "<cue/>") +
       "<note><unpitched><display-step>E</display-step><display-octave>4</display-octave></unpitched><duration>2</duration></note>" + note("E", 4, 2)
     assertEquals(parse(score(measure(1, body, fourFour))).tracks.head.notes.map(_.pitch), Vector(64))
+  }
+
+  private def grace(step: String, octave: Int, extra: String = "", slash: Boolean = true): String =
+    s"""<note><grace${if (slash) """ slash="yes"""" else ""}/>${if (extra.contains("<chord/>")) "<chord/>" else ""}<pitch><step>$step</step><octave>$octave</octave></pitch>${extra.replace("<chord/>", "")}</note>"""
+
+  /** Pitch, start, end of the notes of the first track, with the grace flag, in song order. */
+  private def played(song: Song): Vector[(Int, Int, Int, Boolean)] = song.tracks.head.notes.map(n => (n.pitch, n.start, n.end, n.grace))
+
+  private val lead = measure(1, note("C", 4, 8), fourFour) // a whole bar before the graces, so they have room
+
+  test("a slashed grace note sounds just before its note, which stays on the beat") {
+    val song = parse(score(lead + measure(2, grace("D", 4) + note("E", 4, 4))))
+    assertEquals(song.ppq, 192)
+    val n = played(song)
+    val g = n.find(_._4).get
+    val main = n.find(x => x._1 == 64).get
+    assertEquals(main._2, 8 * 96) // 4 beats of 2 divisions at 192 ppq: the beat is where the score has it
+    assertEquals(g._3, main._2)
+    assertEquals(g._3 - g._2, 192 / 8) // a thirty-second
+    assertEquals(main._3 - main._2, 4 * 96) // the note keeps its whole length
+  }
+
+  test("several slashed grace notes share an eighth before the note, in order") {
+    val song = parse(score(lead + measure(2, grace("C", 5) + grace("A", 4) + grace("G", 4) + grace("A", 4) + grace("B", 4) + note("E", 4, 4))))
+    val g = played(song).filter(_._4)
+    assertEquals(g.map(_._1), Vector(72, 69, 67, 69, 71))
+    val main = played(song).find(x => !x._4 && x._1 == 64).get
+    assertEquals(g.last._3, main._2)
+    assertEquals(g.map(x => x._3 - x._2).distinct, Vector(192 / 2 / 5))
+    assertEquals(g.zip(g.tail).forall((a, b) => a._3 == b._2), true)
+    assertEquals(g.head._2, main._2 - 5 * (192 / 2 / 5): Int)
+  }
+
+  test("an unslashed grace note takes half of the note after it, which starts later and ends where it did") {
+    val song = parse(score(measure(1, grace("D", 4, slash = false) + note("E", 4, 4) + note("F", 4, 4), fourFour)))
+    val n = played(song)
+    assertEquals(n, Vector((62, 0, 192, true), (64, 192, 384, false), (65, 384, 768, false)))
+  }
+
+  test("unslashed grace notes split the half among them") {
+    val song = parse(score(measure(1, grace("D", 4, slash = false) + grace("C", 4, slash = false) + note("E", 4, 4), fourFour)))
+    assertEquals(played(song), Vector((62, 0, 96, true), (60, 96, 192, true), (64, 192, 384, false)).sortBy(x => (x._2, x._1)))
+  }
+
+  test("slashed grace notes at the first note of the piece take time from the note instead of starting before zero") {
+    val song = parse(score(measure(1, grace("D", 4) + note("E", 4, 4), fourFour)))
+    assert(played(song).forall(_._2 >= 0))
+    assertEquals(played(song), Vector((62, 0, 192, true), (64, 192, 384, false)))
+  }
+
+  test("grace notes at the start of a measure sound before the barline and stay on the beat") {
+    val song = parse(score(lead + measure(2, grace("D", 4) + note("E", 4, 4))))
+    val g = played(song).find(_._4).get
+    assert(g._2 < 8 * 96 && g._3 == 8 * 96)
+  }
+
+  test("a chord of grace notes is one step, and the main note's chord moves together") {
+    val body = grace("D", 4, slash = false) + grace("F", 4, "<chord/>", slash = false) + note("E", 4, 4) + note("G", 4, 4, "<chord/>")
+    val n = played(parse(score(measure(1, body, fourFour))))
+    assertEquals(n.filter(_._4).map(x => (x._1, x._2, x._3)).toSet, Set((62, 0, 192), (65, 0, 192)))
+    assertEquals(n.filterNot(_._4).map(x => (x._1, x._2, x._3)).toSet, Set((64, 192, 384), (67, 192, 384)))
+  }
+
+  test("a grace note keeps its finger and its staff") {
+    val fingered = "<notations><technical><fingering>2</fingering></technical></notations>"
+    def staff(n: Int) = s"<staff>$n</staff>"
+    val m1 = measure(1, note("C", 5, 8, staff(1)) + "<backup><duration>8</duration></backup>" + note("C", 3, 8, staff(2)), fourFour)
+    val m2 = measure(2, grace("D", 3, fingered + staff(2)) + note("E", 3, 4, staff(2)) + "<backup><duration>4</duration></backup>" + note("C", 5, 4, staff(1)))
+    val left = parse(score(m1 + m2)).tracks.find(_.name.endsWith("(staff 2)")).get.notes
+    assertEquals(left.find(_.grace).flatMap(_.finger), Some(2))
+    assertEquals(left.map(_.pitch).toSet, Set(48, 50, 52))
+  }
+
+  test("grace notes in a repeated section sound each time") {
+    val m1 = measure(1, note("C", 4, 8), fourFour + """<barline location="left"><repeat direction="forward"/></barline>""")
+    val m2 = measure(2, grace("D", 4) + note("E", 4, 8) + """<barline location="right"><repeat direction="backward"/></barline>""")
+    val n = played(parse(score(m1 + m2)))
+    assertEquals(n.count(_._4), 2)
+    assertEquals(n.count(_._1 == 64), 2)
+  }
+
+  test("the song without its grace notes, and whether it has any") {
+    val song = parse(score(lead + measure(2, grace("D", 4) + note("E", 4, 4))))
+    assert(song.hasGraces)
+    assertEquals(played(song.withoutGraces).map(_._1), Vector(60, 64))
+    assert(!song.withoutGraces.hasGraces)
+  }
+
+  test("a grace note before a rest is dropped") {
+    val body = grace("D", 4) + "<note><rest/><duration>2</duration></note>" + note("E", 4, 2)
+    assertEquals(played(parse(score(measure(1, body, fourFour)))).map(_._1), Vector(64))
+  }
+
+  test("a score without grace notes keeps its tick rate") {
+    assertEquals(parse(score(measure(1, note("C", 4, 2), fourFour))).ppq, 2)
   }
 
   test("tempo comes from a sound element, else from the metronome mark, else 120") {

@@ -20,6 +20,9 @@ object PracticeControls {
   /** Offered for a song with a single track: where it is split into hands now, and how to change that. */
   final case class HandsControl(at: Option[Int], change: Option[Int] => Unit)
 
+  /** Offered for a song with grace notes: whether they are played now, and how to change that. */
+  final case class GracesControl(on: Boolean, change: Boolean => Unit)
+
   /** Offered when the song can keep its settings in the library folder. */
   final case class FolderControl(writable: Signal[Boolean], enable: () => Unit)
 
@@ -42,6 +45,7 @@ object PracticeControls {
       hasFingers: Boolean,
       reducedMotion: Boolean,
       hands: Option[HandsControl],
+      graces: Option[GracesControl],
       folder: Option[FolderControl],
       recording: Signal[Boolean],
       takes: Signal[Vector[TakeEntry]],
@@ -256,6 +260,25 @@ object PracticeControls {
           caption("Show finger numbers on the notes.")
         )
       ).toList,
+      c.graces.toList.map { ctl =>
+        row(
+          label(
+            title := "Play the ornament notes the score marks as grace notes. Changing it reloads the song.",
+            input(
+              tpe := "checkbox",
+              checked := ctl.on,
+              inContext { el =>
+                onChange.mapToChecked --> { v =>
+                  el.ref.blur()
+                  ctl.change(v)
+                }
+              }
+            ),
+            " Grace notes"
+          ),
+          caption("Short ornament notes before a main note.")
+        )
+      },
       c.hands.toList.map { ctl =>
         row(
           label(
