@@ -35,7 +35,9 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
       width := "100%",
       height := s"${Height}px",
       styleProp("touch-action") := "none",
-      cursor := "ew-resize"
+      cursor := "ew-resize",
+      // A gap under the strip shows where it ends and the falling notes begin.
+      marginBottom := "8px"
     )
     def localX(ev: dom.MouseEvent): Double = ev.clientX - c.ref.getBoundingClientRect().left
     def tickAt(px: Double): Int = (px / math.max(c.ref.clientWidth, 1) * song.lengthTicks).round.toInt
@@ -128,5 +130,8 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
     ctx.fillRect(px(r.end.toDouble) - 3, 0, 4, Height)
     ctx.fillStyle = "#eb5757"
     ctx.fillRect(px(math.max(position, 0.0)) - 1, 0, 2, Height)
+    ctx.strokeStyle = "#5a6275"
+    ctx.lineWidth = 1
+    ctx.strokeRect(0.5, 0.5, cssWidth - 1, Height - 1)
   }
 }

@@ -8,9 +8,10 @@ import sightreading.shared.{EffectTheme, KeyboardLayout, LoopRange, PitchRange, 
 object PracticeCanvas {
 
   val Range: PitchRange = PitchRange(21, 108) // A0 - C8
-  val LaneHeight = 400
+  /** The lane fills what the window leaves under the controls (so the piano sits at the bottom), within these limits. */
+  val MinLaneHeight = 240
+  val MaxLaneHeight = 1200
   val KeyboardHeight = 110
-  val TotalHeight: Int = LaneHeight + KeyboardHeight
   private val NoteGapPx = 2.0
 
   val TrackColors: Vector[String] = Vector("#2f80ed", "#f2994a", "#27ae60", "#bb6bd9", "#eb5757", "#56ccf2")
@@ -53,12 +54,13 @@ object PracticeCanvas {
       waitingFor: Set[Int],
       theme: EffectTheme,
       repeats: Repeats,
-      fingers: Boolean
+      fingers: Boolean,
+      laneHeight: Int
   )
 
   /** `underNotes` paints the tall effects after the lane background but before the notes, so they never hide a note. */
   def draw(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, underNotes: dom.CanvasRenderingContext2D => Unit): Unit = {
-    ctx.clearRect(0, 0, width, TotalHeight)
+    ctx.clearRect(0, 0, width, f.laneHeight + KeyboardHeight)
     drawLane(ctx, width, f, underNotes)
     drawKeyboard(ctx, width, f)
   }
@@ -71,16 +73,16 @@ object PracticeCanvas {
 
   private def drawLane(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, underNotes: dom.CanvasRenderingContext2D => Unit): Unit = {
     val pxPerTick = f.pxPerBeat.toDouble / f.song.beatTicks
-    def y(tick: Double): Double = LaneHeight - (tick - f.position) * pxPerTick
+    def y(tick: Double): Double = f.laneHeight - (tick - f.position) * pxPerTick
     ctx.save()
     ctx.beginPath()
-    ctx.rect(0, 0, width, LaneHeight)
+    ctx.rect(0, 0, width, f.laneHeight)
     ctx.clip()
     ctx.fillStyle = "#15171c"
-    ctx.fillRect(0, 0, width, LaneHeight)
+    ctx.fillRect(0, 0, width, f.laneHeight)
     // A faint line left of every C marks the octaves.
     ctx.fillStyle = "#262a33"
-    keys.filter(k => !k.isBlack && k.pitch % 12 == 0).foreach(k => ctx.fillRect(x(k, width), 0, 1, LaneHeight))
+    keys.filter(k => !k.isBlack && k.pitch % 12 == 0).foreach(k => ctx.fillRect(x(k, width), 0, 1, f.laneHeight))
     drawBeats(ctx, width, f, pxPerTick)
     // Loop boundaries.
     ctx.fillStyle = "#27ae60"
@@ -89,7 +91,7 @@ object PracticeCanvas {
     ctx.fillRect(0, y(f.loop.end.toDouble) - 1, width, 2)
     // The columns of the black keys are a shade lighter, as the black keys themselves stand out on a keyboard.
     ctx.fillStyle = "rgba(255,255,255,0.04)"
-    keys.filter(_.isBlack).foreach(k => ctx.fillRect(x(k, width), 0, w(k, width), LaneHeight))
+    keys.filter(_.isBlack).foreach(k => ctx.fillRect(x(k, width), 0, w(k, width), f.laneHeight))
     drawBeams(ctx, width, f)
     underNotes(ctx)
     val glow = f.theme != EffectTheme.Plain
@@ -102,7 +104,7 @@ object PracticeCanvas {
       t.notes.foreach { n =>
         val top = y(n.end.toDouble)
         val bottom = y(n.start.toDouble)
-        if (bottom > 0 && top < LaneHeight) {
+        if (bottom > 0 && top < f.laneHeight) {
           keyByPitch.get(n.pitch).foreach { k =>
             val inset = if (k.isBlack) 0.5 else 1.5
             // A gap below every note keeps repeated notes of one pitch apart, even when they are only a few pixels tall.
@@ -148,11 +150,11 @@ object PracticeCanvas {
       val beam = 120.0
       f.litTrack.foreach { (pitch, track) =>
         keyByPitch.get(pitch).foreach { k =>
-          val g = ctx.createLinearGradient(0, LaneHeight, 0, LaneHeight - beam)
+          val g = ctx.createLinearGradient(0, f.laneHeight, 0, f.laneHeight - beam)
           g.addColorStop(0, rgba(color(track), 0.75))
           g.addColorStop(1, rgba(color(track), 0))
           ctx.fillStyle = g
-          ctx.fillRect(x(k, width), LaneHeight - beam, w(k, width), beam)
+          ctx.fillRect(x(k, width), f.laneHeight - beam, w(k, width), beam)
         }
       }
     }
@@ -165,9 +167,9 @@ object PracticeCanvas {
     ctx.strokeStyle = "#15171c"
     ctx.fillStyle = "#ffffff"
     f.repeats.runs.filter(r => f.shown(r.track)).foreach { r =>
-      val top = LaneHeight - (r.end - f.position) * pxPerTick
-      val bottom = LaneHeight - (r.start - f.position) * pxPerTick
-      if (bottom - top < 90 && bottom > 0 && top < LaneHeight) {
+      val top = f.laneHeight - (r.end - f.position) * pxPerTick
+      val bottom = f.laneHeight - (r.start - f.position) * pxPerTick
+      if (bottom - top < 90 && bottom > 0 && top < f.laneHeight) {
         keyByPitch.get(r.pitch).foreach { k =>
           val label = s"×${r.count}"
           val cx = x(k, width) + w(k, width) / 2
@@ -182,14 +184,14 @@ object PracticeCanvas {
   /** A line on every beat, stronger with a number on every bar. */
   private def drawBeats(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, pxPerTick: Double): Unit = {
     val beat = f.song.beatTicks
-    val visibleTicks = LaneHeight / pxPerTick
+    val visibleTicks = f.laneHeight / pxPerTick
     val first = math.max(math.ceil(f.position / beat).toInt, 0)
     val last = math.floor((f.position + visibleTicks) / beat).toInt
     ctx.font = "11px sans-serif"
     ctx.textAlign = "left"
     (first to last).foreach { i =>
       val tick = i * beat
-      val yy = LaneHeight - (tick - f.position) * pxPerTick
+      val yy = f.laneHeight - (tick - f.position) * pxPerTick
       val isBar = tick % f.song.barTicks == 0
       ctx.fillStyle = if (isBar) "#3a4050" else "#1f232b"
       ctx.fillRect(0, yy, width, 1)
@@ -202,7 +204,7 @@ object PracticeCanvas {
 
   private def drawKeyboard(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame): Unit = {
     ctx.save()
-    ctx.translate(0, LaneHeight)
+    ctx.translate(0, f.laneHeight)
     def fill(k: KeyboardLayout.Key): String =
       if (f.wrong(k.pitch)) "#d93025"
       else if (f.held(k.pitch)) {

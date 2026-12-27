@@ -23,6 +23,8 @@ object PracticeApp {
 
   private val WrongFlashMs = 600.0
   private val NoticeMs = 3500.0
+  // Room kept under the piano.
+  private val BottomMarginPx = 12
   private val LeadBeats = 2
   private val MaxFrameMs = 100.0
 
@@ -445,16 +447,17 @@ object PracticeApp {
     }
 
     val strip = new TimelineStrip(song, () => loop.now(), applyLoop, t => seekTo(t.toDouble))
+    var laneHeight = PracticeCanvas.MinLaneHeight
     // Dragging the falling notes (or the wheel) scrubs: notes moving down is the song moving forward.
     var scrub = Option.empty[(Double, Double)]
     lazy val canvas: ReactiveHtmlElement[dom.html.Canvas] = canvasTag(
       display.block,
       width := "100%",
-      height := s"${PracticeCanvas.TotalHeight}px",
+      height := s"${PracticeCanvas.MinLaneHeight + PracticeCanvas.KeyboardHeight}px",
       styleProp("touch-action") := "none"
     ).amend(
       onPointerDown --> { ev =>
-        if (ev.clientY - canvas.ref.getBoundingClientRect().top < PracticeCanvas.LaneHeight) {
+        if (ev.clientY - canvas.ref.getBoundingClientRect().top < laneHeight) {
           scrub = Some((ev.clientY, practice.position))
           scrubbing = true
           canvas.ref.setPointerCapture(ev.pointerId)
@@ -467,6 +470,12 @@ object PracticeApp {
       onPointerCancel --> { _ => scrub = None; scrubbing = false },
       onWheel.preventDefault --> { ev => seekTo(practice.position + ev.deltaY * song.beatTicks / zoom.now()) }
     )
+    // The lane takes what the window leaves below the controls, so the piano stays at the bottom of the window.
+    def fitLane(): Int = {
+      val top = canvas.ref.getBoundingClientRect().top + dom.window.pageYOffset
+      val room = dom.window.innerHeight - top - PracticeCanvas.KeyboardHeight - BottomMarginPx
+      math.min(math.max(room.toInt, PracticeCanvas.MinLaneHeight), PracticeCanvas.MaxLaneHeight)
+    }
     var running = true
     var last = 0.0
     var lastDrawn = Option.empty[(PracticeCanvas.Frame, Int, Double, Int, Int)]
@@ -511,6 +520,7 @@ object PracticeApp {
           lastDrawn = None
         } else {
         val shown = song.tracks.map(_.index).filter(i => modes.now()(i) != TrackMode.Hidden).toSet
+        laneHeight = fitLane()
         val cssWidth = canvas.ref.clientWidth
         val dpr = dom.window.devicePixelRatio
         val waitingFor = practice.current.filter(c => after >= c.tick).fold(Set.empty[Int])(_.pitches -- practice.hits)
@@ -524,14 +534,14 @@ object PracticeApp {
         def emitAt(pitch: Int): (Double, Double) = (PracticeCanvas.keyCenter(pitch, cssWidth), PracticeCanvas.keyWidthPx(pitch, cssWidth))
         pendingStrikes.foreach { (pitch, track) =>
           val (cx, kw) = emitAt(pitch)
-          effects.strike(currentTheme, cx, PracticeCanvas.LaneHeight.toDouble, kw, track, power)
+          effects.strike(currentTheme, cx, laneHeight.toDouble, kw, track, power)
         }
         pendingStrikes = Vector.empty
         litTrack.foreach { (pitch, track) =>
           val (cx, kw) = emitAt(pitch)
-          effects.sustain(currentTheme, cx, PracticeCanvas.LaneHeight.toDouble, kw, track, dtSeconds, power)
+          effects.sustain(currentTheme, cx, laneHeight.toDouble, kw, track, dtSeconds, power)
         }
-        val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, litTrack, wrong.keySet, waitingFor, currentTheme, repeats, hasFingers && fingers.now())
+        val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, litTrack, wrong.keySet, waitingFor, currentTheme, repeats, hasFingers && fingers.now(), laneHeight)
         // Paused or waiting, nothing on screen changes: the picture is only redrawn when something it shows did, and
         // once more after the last particle died so none is left behind.
         val shownNow = (frameData, cssWidth, dpr, bpm.now(), strip.element.ref.clientWidth)
@@ -543,7 +553,9 @@ object PracticeApp {
           position.set(s"Bar $bar / $bars, ${Bars.formatTime(after, song, bpm.now())} / ${Bars.formatTime(song.lengthTicks.toDouble, song, bpm.now())}")
           strip.draw(after, shown)
           val pxW = math.round(cssWidth * dpr).toInt
-          val pxH = math.round(PracticeCanvas.TotalHeight * dpr).toInt
+          val totalHeight = laneHeight + PracticeCanvas.KeyboardHeight
+          canvas.ref.style.height = s"${totalHeight}px"
+          val pxH = math.round(totalHeight * dpr).toInt
           if (canvas.ref.width != pxW || canvas.ref.height != pxH) {
             canvas.ref.width = pxW
             canvas.ref.height = pxH
@@ -710,6 +722,14 @@ object PracticeApp {
           span(title := "Left and right arrow keys move one beat, Shift moves one bar.", "\u2190 \u2192 seek a beat, Shift a bar")
         )
       ),
+      Option.when(controlKeys)(
+        p(
+          cls := "legend",
+          title := "Press these keys together on the piano and hold them for a moment. A0 is its lowest key and C8 its highest. They never sound.",
+          span(fontWeight := "bold", "Piano shortcuts: "),
+          Gesture.values.toSeq.map(g => span(ControlKeys.legend(g)))
+        )
+      ).toList,
       strip.element,
       div(
         textAlign := "center",
