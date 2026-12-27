@@ -50,6 +50,14 @@ object PracticeApp {
       dom.window.addEventListener(name, (_: dom.Event) => synth.start(), true)
     }
 
+    // The song as read, split into hands and with or without its grace notes. The new settings are kept
+    // as the saved ones, since the song reads its settings again.
+    def build(raw: Song, at: Option[Int], graces: Boolean): Song = HandSplit(if (graces) raw else raw.withoutGraces, at)
+    def rebuild(raw: Song, at: Option[Int], graces: Boolean, settings: String): Unit = {
+      saved = SavedSettings.parse(settings)
+      song.set(Some(build(raw, at, graces)))
+    }
+
     // The song opens once its saved settings are in: the library folder's file for a library song, else the browser's copy.
     def accept(blob: dom.Blob, name: String, folder: Option[Library.Handle]): Unit =
       blob.arrayBuffer().toFuture.onComplete {
@@ -66,7 +74,7 @@ object PracticeApp {
                   }
                   error.set(None)
                   original = Some(s)
-                  song.set(Some(HandSplit(s, SessionParams.splitOf(activeSettings(saved)))))
+                  song.set(Some(build(s, SessionParams.splitOf(activeSettings(saved)), SessionParams.gracesOf(activeSettings(saved)))))
                 }
             case Left(e) => error.set(Some(e))
           }
@@ -116,8 +124,11 @@ object PracticeApp {
       h1(cls := "sr-only", songName.fold("Practice from a MIDI file")(n => s"Practice: ${LibraryScan.title(n)}")),
       child <-- song.signal.combineWith(needAccess.signal).map {
         case (Some(s), _) =>
-          val split = original.filter(_.tracks.size == 1).map(raw => SplitControl(SessionParams.splitOf(activeSettings(saved)).filter(_ => s.tracks.size == 2), at => song.set(Some(HandSplit(raw, at)))))
-          session(s, songName, midi, midiOut, synth, saved, store, split)
+          val graces = SessionParams.gracesOf(activeSettings(saved))
+          val splitAt = SessionParams.splitOf(activeSettings(saved)).filter(_ => s.tracks.size == 2)
+          val split = original.filter(_.tracks.size == 1).map(raw => SplitControl(splitAt, (at, text) => rebuild(raw, at, graces, text)))
+          val graceControl = original.filter(_.hasGraces).map(raw => GraceControl(graces, (on, text) => rebuild(raw, SessionParams.splitOf(SavedSettings.parse(text)).filter(_ => raw.tracks.size == 1), on, text)))
+          session(s, songName, midi, midiOut, synth, saved, store, split, graceControl)
         case (None, Some(h)) =>
           div(
             p("The browser needs your permission to read the library folder again."),
@@ -156,8 +167,11 @@ object PracticeApp {
       )
     )
 
-  /** Offered for a song with a single track: where it is split into hands now, and how to change that. */
-  private final case class SplitControl(at: Option[Int], change: Option[Int] => Unit)
+  /** Offered for a song with a single track: where it is split into hands now, and how to change that (given the new settings text). */
+  private final case class SplitControl(at: Option[Int], change: (Option[Int], String) => Unit)
+
+  /** Offered for a song with grace notes: whether they are played now, and how to change that (given the new settings text). */
+  private final case class GraceControl(on: Boolean, change: (Boolean, String) => Unit)
 
   /** A link with any setting reproduces exactly that; a bare address opens with what was saved for the song. */
   private def activeSettings(saved: Map[String, String]): Map[String, String] = {
@@ -166,7 +180,7 @@ object PracticeApp {
     if (fromLink.nonEmpty) fromLink else saved
   }
 
-  private def session(song: Song, songName: Option[String], midi: MidiInput, midiOut: MidiOutput, synth: Synth, saved: Map[String, String], store: Option[SongStore], split: Option[SplitControl]): HtmlElement = {
+  private def session(song: Song, songName: Option[String], midi: MidiInput, midiOut: MidiOutput, synth: Synth, saved: Map[String, String], store: Option[SongStore], split: Option[SplitControl], graceControl: Option[GraceControl]): HtmlElement = {
     val reducedMotion = dom.window.matchMedia("(prefers-reduced-motion: reduce)").matches
     val defaults = SessionParams.defaults(song, reducedMotion)
     val initial = SessionParams.decode(activeSettings(saved), defaults, song)
@@ -183,6 +197,7 @@ object PracticeApp {
     val loopStart = Var(initial.loopStart)
     val easy = Var(initial.easy)
     val fingers = Var(initial.fingers)
+    val graces = initial.graces
     val hasFingers = song.tracks.exists(_.notes.exists(_.finger.isDefined))
     val shortcutsOpen = Var(false)
     val settingsOpen = Var(false)
@@ -437,11 +452,11 @@ object PracticeApp {
     val splitNow = split.flatMap(_.at)
     val state: Signal[SessionState] =
       Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal, fingers.signal.combineWith(output.signal)).map { (b, z, l, m, t, i, s, e, fo) =>
-        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e, splitNow, fo._1, fo._2)
+        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e, splitNow, fo._1, fo._2, graces)
       }
 
     def snapshot(): SessionState =
-      SessionState(bpm.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow, fingers.now(), output.now())
+      SessionState(bpm.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow, fingers.now(), output.now(), graces)
     def savedText(s: SessionState): String = SavedSettings.render(SessionParams.encode(s, defaults, song))
 
     // The address bar follows the settings (without adding history entries), so a link reproduces them.
@@ -452,6 +467,14 @@ object PracticeApp {
       val query = params.toString
       try dom.window.history.replaceState(null, "", if (query.isEmpty) dom.window.location.pathname else s"${dom.window.location.pathname}?$query")
       catch { case _: Throwable => () } // some browsers throttle or refuse address changes; the page works without
+    }
+
+    // The song is rebuilt with or without its grace notes and reads its settings again, so they are written first.
+    def setGraces(ctl: GraceControl, on: Boolean = true): Unit = {
+      val next = snapshot().copy(graces = on)
+      writeUrl(next)
+      store.foreach(_.save(savedText(next)))
+      ctl.change(on, savedText(next))
     }
 
     def resetToDefaults(): Unit = {
@@ -466,6 +489,8 @@ object PracticeApp {
       fingers.set(defaults.fingers)
       output.set(defaults.output)
       restart(true)
+      // The grace notes are part of the song as built, so putting them back rebuilds it.
+      if (!graces) graceControl.foreach(setGraces(_))
     }
 
     val strip = new TimelineStrip(song, () => loop.now(), applyLoop, t => seekTo(t.toDouble))
@@ -670,10 +695,11 @@ object PracticeApp {
             val next = snapshot().copy(modes = defaults.modes, split = at)
             writeUrl(next)
             store.foreach(_.save(savedText(next)))
-            ctl.change(at)
+            ctl.change(at, savedText(next))
           }
         )
       },
+      graces = graceControl.map(ctl => PracticeControls.GracesControl(graces, on => setGraces(ctl, on))),
       folder = store.filter(_.folderOffered).map(st => PracticeControls.FolderControl(st.folderWritable.signal, () => st.enableFolder(savedText(snapshot())))),
       recording = recording.signal,
       takes = takes.signal,

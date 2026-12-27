@@ -1,7 +1,7 @@
 package sightreading.shared
 
-/** One note of a song, in ticks. `track` indexes [[Song.tracks]]. */
-final case class SongNote(pitch: Int, start: Int, end: Int, track: Int, finger: Option[Int] = None)
+/** One note of a song, in ticks. `track` indexes [[Song.tracks]]. `grace` marks an ornament note (MusicXML grace notes). */
+final case class SongNote(pitch: Int, start: Int, end: Int, track: Int, finger: Option[Int] = None, grace: Boolean = false)
 
 /** A hand or voice: one MIDI track, or one channel of a track that mixes several. */
 final case class SongTrack(index: Int, name: String, notes: Vector[SongNote])
@@ -13,6 +13,11 @@ final case class SongTrack(index: Int, name: String, notes: Vector[SongNote])
 final case class Song(ppq: Int, tracks: Vector[SongTrack], bpm: Int, beatsPerBar: Int, beatTicks: Int) {
 
   def barTicks: Int = beatsPerBar * beatTicks
+
+  def hasGraces: Boolean = tracks.exists(_.notes.exists(_.grace))
+
+  /** The song without its grace notes. */
+  def withoutGraces: Song = copy(tracks = tracks.map(t => t.copy(notes = t.notes.filterNot(_.grace))))
 
   /** The end of the last note, rounded up to a whole bar. */
   def lengthTicks: Int = {

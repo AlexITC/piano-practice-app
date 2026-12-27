@@ -2,7 +2,9 @@ package sightreading.shared
 
 /**
  * Reads a MusicXML score (the uncompressed `score-partwise` form) as a [[Song]]: every staff of every part is a
- * track, ties are joined, rests and grace notes sound nothing. The first tempo and time signature are used.
+ * track, ties are joined, rests sound nothing. Grace notes become short notes (`SongNote.grace`): a slashed one sounds
+ * just before the note it ornaments, which stays on the beat, an unslashed one takes the first part of that note's
+ * length. The first tempo and time signature are used.
  * Repeats, numbered endings, D.C., D.S., Fine and To Coda are followed ([[PlayOrder]]), so the song is as long as the
  * performance. Pure, like [[MidiFile]].
  */
@@ -15,6 +17,8 @@ object MusicXml {
   private val MinBpm = 20
   private val MaxBpm = 300
   private val Steps = Map("C" -> 0, "D" -> 2, "E" -> 4, "F" -> 5, "G" -> 7, "A" -> 9, "B" -> 11)
+  /** With grace notes the tick rate is raised to at least this, so that a thirty-second is a whole number of ticks. */
+  private val GraceMinPpq = 192
   private val BeatUnits = Map("whole" -> 4.0, "half" -> 2.0, "quarter" -> 1.0, "eighth" -> 0.5, "16th" -> 0.25, "32nd" -> 0.125)
 
   private final class Malformed(msg: String) extends Exception(msg)
@@ -29,13 +33,15 @@ object MusicXml {
 
   private final case class Open(index: Int, end: Int)
 
+  private final case class GraceNote(pitch: Int, staff: Int, finger: Option[Int])
+
   private def read(root: XmlNode): Song = {
     if (root.name == "score-timewise") throw new Malformed("Timewise MusicXML is not supported")
     if (root.name != "score-partwise") throw new Malformed("Not a MIDI or MusicXML file")
 
     val partNames = root.child("part-list").toVector.flatMap(_.all("score-part")).flatMap(p => p.attrs.get("id").map(_ -> p.textOf("part-name").getOrElse(""))).toMap
     val parts = root.all("part")
-    val ppq = common(divisionsIn(root))
+    val ppq = withGraceRoom(common(divisionsIn(root)), hasGrace(root))
     val meta = new Meta
 
     // Per part, per staff: the notes found so far.
@@ -47,15 +53,26 @@ object MusicXml {
       val staffNotes = scala.collection.mutable.Map.empty[Int, Vector[SongNote]]
       val ties = scala.collection.mutable.Map.empty[(Int, Int), Open] // staff and pitch -> the sounding note a tie continues
       var divisions = 0
+      // The grace notes met since the last played note, one entry per step (a chord of graces is one step), and whether the first one is slashed.
+      var graces = Vector.empty[Vector[GraceNote]]
+      var slashed = false
       var measureStart = 0
       var firstLength = Option.empty[Int]
       var firstImplicit = false
+      def append(staff: Int, n: SongNote): Int = {
+        val notes = staffNotes.getOrElse(staff, Vector.empty)
+        staffNotes(staff) = notes :+ n
+        total += 1
+        if (total > MidiFile.MaxNotes) throw new Malformed(s"Too many notes (limit ${MidiFile.MaxNotes})")
+        notes.size
+      }
       val written = part.all("measure")
       order.filter(_ < written.size).zipWithIndex.foreach { (writtenIndex, measureIndex) =>
         val measure = written(writtenIndex)
         var pos = measureStart
         var furthest = measureStart
         var chordStart = measureStart
+        var graceDelay = 0 // how far the notes of the current chord start later because graces take the first part of them
         def scale(units: Int): Int = if (divisions == 0) throw new Malformed("The score has no divisions") else units * (ppq / divisions)
         def number(n: XmlNode, child: String): Int = n.textOf(child).flatMap(_.toDoubleOption).fold(0)(math.round(_).toInt)
         measure.children.foreach { e =>
@@ -69,6 +86,16 @@ object MusicXml {
               e.all("direction-type").flatMap(_.all("metronome")).foreach(meta.metronome)
             case "backup"  => pos -= scale(number(e, "duration"))
             case "forward" => pos += scale(number(e, "duration")); furthest = math.max(furthest, pos)
+            case "note" if e.has("grace") =>
+              val pitch = e.child("pitch").flatMap(pitchOf).filter(p => p >= 0 && p <= 127)
+              if (!e.has("cue")) pitch.foreach { p =>
+                val grace = GraceNote(p, e.textOf("staff").flatMap(_.toIntOption).getOrElse(1), fingerOf(e))
+                if (e.has("chord") && graces.nonEmpty) graces = graces.init :+ (graces.last :+ grace)
+                else {
+                  if (graces.isEmpty) slashed = e.child("grace").exists(_.attrs.get("slash").contains("yes"))
+                  graces :+= Vector(grace)
+                }
+              }
             case "note" =>
               val duration = scale(number(e, "duration"))
               val isChord = e.has("chord")
@@ -76,8 +103,20 @@ object MusicXml {
               if (!isChord) { chordStart = pos; pos += duration }
               furthest = math.max(furthest, pos)
               val pitch = e.child("pitch").flatMap(pitchOf)
-              if (!e.has("grace") && !e.has("cue") && !e.has("rest") && duration > 0) {
-                pitch.filter(p => p >= 0 && p <= 127).foreach { p =>
+              val playable = !e.has("cue") && !e.has("rest") && duration > 0 && pitch.exists(p => p >= 0 && p <= 127)
+              if (!isChord) {
+                graceDelay = 0
+                if (playable && graces.nonEmpty) {
+                  val (delay, slots) = placeGraces(graces.size, slashed, start, duration, ppq)
+                  graceDelay = delay
+                  graces.zip(slots).foreach { (step, slot) =>
+                    step.foreach(g => append(g.staff, SongNote(g.pitch, slot._1, slot._2, 0, g.finger, grace = true)))
+                  }
+                }
+                graces = Vector.empty
+              }
+              if (playable) {
+                pitch.foreach { p =>
                   val staff = e.textOf("staff").flatMap(_.toIntOption).getOrElse(1)
                   val types = (e.all("tie") ++ e.child("notations").toVector.flatMap(_.all("tied"))).flatMap(_.attrs.get("type")).toSet
                   val key = (staff, p)
@@ -88,10 +127,7 @@ object MusicXml {
                       staffNotes(staff) = notes.updated(o.index, notes(o.index).copy(end = start + duration))
                       o.index
                     case None =>
-                      staffNotes(staff) = notes :+ SongNote(p, start, start + duration, 0, fingerOf(e))
-                      total += 1
-                      if (total > MidiFile.MaxNotes) throw new Malformed(s"Too many notes (limit ${MidiFile.MaxNotes})")
-                      notes.size
+                      append(staff, SongNote(p, start + graceDelay, start + duration, 0, fingerOf(e)))
                   }
                   if (types("start")) ties(key) = Open(index, start + duration) else ties.remove(key)
                 }
@@ -124,6 +160,25 @@ object MusicXml {
     }
     Song(ppq, songTracks, meta.bpm.getOrElse(DefaultBpm).max(MinBpm).min(MaxBpm), beatsPerBar, math.max(beatTicks, 1))
   }
+
+  /**
+   * Where the grace notes before a note go, as the note's delay and a (start, end) per step. Slashed graces take a
+   * thirty-second each (less when there are many, at most an eighth in all) just before the note, which stays on the
+   * beat; unslashed ones, and any that would start before the piece, take half of the note's length from its start.
+   */
+  private def placeGraces(steps: Int, slashed: Boolean, start: Int, duration: Int, ppq: Int): (Int, Vector[(Int, Int)]) = {
+    val before = math.max(ppq / 32 + 1, math.min(ppq / 8, ppq / 2 / steps))
+    if (slashed && start >= steps * before) (0, Vector.tabulate(steps)(i => (start - (steps - i) * before, start - (steps - i - 1) * before)))
+    else {
+      val slice = duration / 2 / steps
+      (steps * slice, Vector.tabulate(steps)(i => (start + i * slice, start + (i + 1) * slice)).filter(_ => slice > 0))
+    }
+  }
+
+  private def hasGrace(n: XmlNode): Boolean = n.name == "grace" || n.children.exists(hasGrace)
+
+  private def withGraceRoom(ppq: Int, graces: Boolean): Int =
+    if (graces && ppq < GraceMinPpq && ((GraceMinPpq + ppq - 1) / ppq) * ppq <= MaxPpq) ((GraceMinPpq + ppq - 1) / ppq) * ppq else ppq
 
   /** The finger a note is marked with: the first digit 1 to 5 of its fingering (so "3-1" and substitutions give the first). */
   private def fingerOf(note: XmlNode): Option[Int] =
