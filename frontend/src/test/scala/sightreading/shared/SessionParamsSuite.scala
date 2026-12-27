@@ -8,7 +8,7 @@ class SessionParamsSuite extends munit.FunSuite {
   private val defaults = SessionParams.defaults(song, reducedMotion = false)
 
   test("defaults: first track practised, others play themselves, whole song") {
-    assertEquals(defaults, SessionState(80, 120, LoopRange(0, 3840), Vector(TrackMode.Practice, TrackMode.Auto), EffectTheme.Neon, EffectIntensity.Medium, LoopStart.Auto, easy = false))
+    assertEquals(defaults, SessionState(100, 120, LoopRange(0, 3840), Vector(TrackMode.Practice, TrackMode.Auto), EffectTheme.Neon, EffectIntensity.Medium, LoopStart.Auto, easy = false))
     assertEquals(SessionParams.defaults(song, reducedMotion = true).theme, EffectTheme.Plain)
   }
 
@@ -18,7 +18,7 @@ class SessionParamsSuite extends munit.FunSuite {
 
   test("only what differs is written, and it round trips") {
     val changed = defaults.copy(
-      bpm = 95,
+      speed = 95,
       loop = LoopRange(1920, 3360),
       modes = Vector(TrackMode.Auto, TrackMode.Hidden),
       theme = EffectTheme.Flames,
@@ -27,12 +27,25 @@ class SessionParamsSuite extends munit.FunSuite {
       easy = true
     )
     val pairs = SessionParams.encode(changed, defaults, song)
-    assertEquals(pairs, Vector("bpm" -> "95", "from" -> "2.1", "to" -> "2.4", "tracks" -> "ah", "fx" -> "Flames", "level" -> "High", "start" -> "wait", "easy" -> "1"))
+    assertEquals(pairs, Vector("speed" -> "95", "from" -> "2.1", "to" -> "2.4", "tracks" -> "ah", "fx" -> "Flames", "level" -> "High", "start" -> "wait", "easy" -> "1"))
     assertEquals(SessionParams.decode(pairs.toMap, defaults, song), changed)
   }
 
+  test("an old bpm setting becomes the percent of the song's first tempo, so old links keep working") {
+    assertEquals(SessionParams.speedFromBpm(40, song), 50)
+    assertEquals(SessionParams.speedFromBpm(80, song), 100)
+    assertEquals(SessionParams.speedFromBpm(95, song), 119)
+    assertEquals(SessionParams.speedFromBpm(300, song), SessionParams.MaxSpeed) // 375%, kept in range
+    assertEquals(SessionParams.decode(Map("bpm" -> "40"), defaults, song).speed, 50)
+    assertEquals(SessionParams.decode(Map("bpm" -> "19"), defaults, song).speed, defaults.speed)
+    assertEquals(SessionParams.decode(Map("speed" -> "75", "bpm" -> "40"), defaults, song).speed, 75) // the new key wins
+    assertEquals(SessionParams.decode(Map("speed" -> "5", "bpm" -> "40"), defaults, song).speed, 50) // an invalid new one falls back to the old
+    assertEquals(SessionParams.encode(defaults.copy(speed = 50), defaults, song), Vector("speed" -> "50"))
+    assert(SavedSettings.parse("bpm=70&speed=60").keySet == Set("bpm", "speed"))
+  }
+
   test("invalid or missing values fall back to the defaults") {
-    val q = Map("bpm" -> "9999", "zoom" -> "abc", "from" -> "2.9", "to" -> "3", "tracks" -> "x", "fx" -> "Lasers", "level" -> "Max", "start" -> "now", "easy" -> "yes")
+    val q = Map("speed" -> "9999", "zoom" -> "abc", "from" -> "2.9", "to" -> "3", "tracks" -> "x", "fx" -> "Lasers", "level" -> "Max", "start" -> "now", "easy" -> "yes")
     assertEquals(SessionParams.decode(q, defaults, song), defaults)
     assertEquals(SessionParams.decode(Map.empty, defaults, song), defaults)
   }

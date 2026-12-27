@@ -248,6 +248,54 @@ class MusicXmlSuite extends munit.FunSuite {
     assertEquals(parse(score(measure(1, note("C", 4, 2), fourFour))).bpm, 120)
   }
 
+  test("every tempo is kept at its tick; a rit. without a number is not one") {
+    def tempo(bpm: Int) = s"""<direction><sound tempo="$bpm"/></direction>"""
+    val rit = """<direction><direction-type><words>rit.</words></direction-type></direction>"""
+    val song = parse(score(measure(1, tempo(60) + note("C", 4, 8), fourFour) + measure(2, rit + note("D", 4, 8)) + measure(3, tempo(120) + note("E", 4, 8))))
+    assertEquals(song.tempos.changes, Vector(TempoChange(0, 60), TempoChange(16, 120)))
+    assertEquals(song.bpm, 60)
+  }
+
+  test("a metronome mark in the middle of a measure lands at its tick") {
+    val metronome = """<direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>90</per-minute></metronome></direction-type></direction>"""
+    val song = parse(score(measure(1, note("C", 4, 4) + metronome + note("D", 4, 4), fourFour)))
+    assertEquals(song.tempos.changes, Vector(TempoChange(0, 90)))
+    val before = """<direction><sound tempo="60"/></direction>"""
+    assertEquals(parse(score(measure(1, before + note("C", 4, 4) + metronome + note("D", 4, 4), fourFour))).tempos.changes, Vector(TempoChange(0, 60), TempoChange(4, 90)))
+  }
+
+  test("tempo marks inside a repeated section apply again on each pass, at the expanded tick") {
+    def tempo(bpm: Int) = s"""<direction><sound tempo="$bpm"/></direction>"""
+    val m1 = measure(1, """<barline location="left"><repeat direction="forward"/></barline>""" + tempo(60) + note("C", 4, 8), fourFour)
+    val m2 = measure(2, tempo(120) + note("D", 4, 8) + """<barline location="right"><repeat direction="backward"/></barline>""")
+    val m3 = measure(3, note("E", 4, 8))
+    val song = parse(score(m1 + m2 + m3))
+    assertEquals(song.tempos.changes, Vector(TempoChange(0, 60), TempoChange(8, 120), TempoChange(16, 60), TempoChange(24, 120)))
+  }
+
+  test("a tempo in a skipped first ending is not applied") {
+    def tempo(bpm: Int) = s"""<direction><sound tempo="$bpm"/></direction>"""
+    val m1 = measure(1, """<barline location="left"><repeat direction="forward"/></barline>""" + tempo(100) + note("C", 4, 8), fourFour)
+    val m2 = measure(2, """<barline location="left"><ending number="1" type="start"/></barline>""" + tempo(50) + note("D", 4, 8) +
+      """<barline location="right"><ending number="1" type="stop"/><repeat direction="backward"/></barline>""")
+    val m3 = measure(3, """<barline location="left"><ending number="2" type="start"/></barline>""" + note("E", 4, 8) +
+      """<barline location="right"><ending number="2" type="stop"/></barline>""")
+    // Played: 1, 2, 1, 3. The 50 applies on the first pass only, and the second pass of measure 1 goes back to 100.
+    assertEquals(parse(score(m1 + m2 + m3)).tempos.changes, Vector(TempoChange(0, 100), TempoChange(8, 50), TempoChange(16, 100)))
+  }
+
+  test("every time signature is kept at its tick, also after a pickup measure") {
+    val threeFour = "<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>"
+    val plain = parse(score(measure(1, note("C", 4, 8), fourFour) + measure(2, note("D", 4, 6), threeFour) + measure(3, note("E", 4, 6))))
+    assertEquals(plain.meters.changes, Vector(MeterChange(0, 4, 2), MeterChange(8, 3, 2)))
+    assertEquals((plain.beatsPerBar, plain.beatTicks), (4, 2))
+    assertEquals((1 to 3).map(b => Bars.format(plain.meters.barStart(b - 1), plain)), Seq("1.1", "2.1", "3.1"))
+    assertEquals(plain.lengthTicks, 20)
+    val pickup = parse(score(measure(0, note("G", 4, 2), fourFour, """ implicit="yes"""") + measure(1, note("C", 5, 8)) + measure(2, note("D", 5, 6), threeFour)))
+    // The pickup starts 6 ticks in, bar 2 is 3/4 and starts where the 4/4 bar ends.
+    assertEquals(pickup.meters.changes, Vector(MeterChange(0, 4, 2), MeterChange(16, 3, 2)))
+  }
+
   test("3/8 and a compound beats value") {
     val attrs = "<attributes><divisions>2</divisions><time><beats>3</beats><beat-type>8</beat-type></time></attributes>"
     val song = parse(score(measure(1, note("C", 4, 3), attrs)))

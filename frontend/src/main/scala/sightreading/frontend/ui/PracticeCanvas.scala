@@ -73,7 +73,10 @@ object PracticeCanvas {
 
   private def drawLane(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, underNotes: dom.CanvasRenderingContext2D => Unit): Unit = {
     val pxPerTick = f.pxPerBeat.toDouble / f.song.beatTicks
-    def y(tick: Double): Double = f.laneHeight - (tick - f.position) * pxPerTick
+    // Lane positions follow the tempo map, so a faster section is shorter and notes fall at one speed.
+    val tempos = f.song.tempos
+    val here = tempos.layout(f.position)
+    def y(tick: Double): Double = f.laneHeight - (tempos.layout(tick) - here) * pxPerTick
     ctx.save()
     ctx.beginPath()
     ctx.rect(0, 0, width, f.laneHeight)
@@ -83,7 +86,7 @@ object PracticeCanvas {
     // A faint line left of every C marks the octaves.
     ctx.fillStyle = "#262a33"
     keys.filter(k => !k.isBlack && k.pitch % 12 == 0).foreach(k => ctx.fillRect(x(k, width), 0, 1, f.laneHeight))
-    drawBeats(ctx, width, f, pxPerTick)
+    drawBeats(ctx, width, f, pxPerTick, y)
     // Loop boundaries.
     ctx.fillStyle = "#27ae60"
     ctx.fillRect(0, y(f.loop.start.toDouble) - 1, width, 2)
@@ -140,7 +143,7 @@ object PracticeCanvas {
       }
       ctx.shadowBlur = 0
     }
-    drawRunBadges(ctx, width, f, pxPerTick)
+    drawRunBadges(ctx, width, f, y)
     ctx.restore()
   }
 
@@ -160,15 +163,15 @@ object PracticeCanvas {
     }
 
   /** "x4" above a run of repeats that is short enough to read as one block. */
-  private def drawRunBadges(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, pxPerTick: Double): Unit = {
+  private def drawRunBadges(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, y: Double => Double): Unit = {
     ctx.font = "bold 11px sans-serif"
     ctx.textAlign = "center"
     ctx.lineWidth = 3
     ctx.strokeStyle = "#15171c"
     ctx.fillStyle = "#ffffff"
     f.repeats.runs.filter(r => f.shown(r.track)).foreach { r =>
-      val top = f.laneHeight - (r.end - f.position) * pxPerTick
-      val bottom = f.laneHeight - (r.start - f.position) * pxPerTick
+      val top = y(r.end.toDouble)
+      val bottom = y(r.start.toDouble)
       if (bottom - top < 90 && bottom > 0 && top < f.laneHeight) {
         keyByPitch.get(r.pitch).foreach { k =>
           val label = s"×${r.count}"
@@ -182,22 +185,23 @@ object PracticeCanvas {
   }
 
   /** A line on every beat, stronger with a number on every bar. */
-  private def drawBeats(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, pxPerTick: Double): Unit = {
-    val beat = f.song.beatTicks
-    val visibleTicks = f.laneHeight / pxPerTick
-    val first = math.max(math.ceil(f.position / beat).toInt, 0)
-    val last = math.floor((f.position + visibleTicks) / beat).toInt
+  private def drawBeats(ctx: dom.CanvasRenderingContext2D, width: Double, f: Frame, pxPerTick: Double, y: Double => Double): Unit = {
+    val meters = f.song.meters
+    val top = f.song.tempos.unlayout(f.song.tempos.layout(f.position) + f.laneHeight / pxPerTick)
+    val firstTick = math.max(math.ceil(f.position).toInt, 0)
+    val first = if (meters.beatStart(meters.beatOf(firstTick)) == firstTick) meters.beatOf(firstTick) else meters.beatOf(firstTick) + 1
+    val last = meters.beatOf(math.min(math.floor(top), Int.MaxValue.toDouble).toInt)
     ctx.font = "11px sans-serif"
     ctx.textAlign = "left"
     (first to last).foreach { i =>
-      val tick = i * beat
-      val yy = f.laneHeight - (tick - f.position) * pxPerTick
-      val isBar = tick % f.song.barTicks == 0
+      val tick = meters.beatStart(i)
+      val yy = y(tick.toDouble)
+      val isBar = meters.isBarLine(tick)
       ctx.fillStyle = if (isBar) "#3a4050" else "#1f232b"
       ctx.fillRect(0, yy, width, 1)
       if (isBar) {
         ctx.fillStyle = "#7d869c"
-        ctx.fillText(s"${tick / f.song.barTicks + 1}", 4, yy - 3)
+        ctx.fillText(s"${meters.barOf(tick) + 1}", 4, yy - 3)
       }
     }
   }

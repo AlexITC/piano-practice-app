@@ -7,11 +7,26 @@ final case class SongNote(pitch: Int, start: Int, end: Int, track: Int, finger: 
 final case class SongTrack(index: Int, name: String, notes: Vector[SongNote])
 
 /**
- * A parsed MIDI file: notes per track, a single representative tempo (the file's own tempo changes are ignored)
- * and the first time signature. A beat is the note value of the signature's denominator, `beatTicks` long.
+ * A song: notes per track, its tempo changes and its time signature changes. `bpm`, `beatsPerBar` and `beatTicks` are
+ * the first tempo and time signature; the changes (empty for a hand-built song, which then has just those) are in `tempoChanges` and
+ * `meterChanges`, read through [[tempos]] and [[meters]]. A beat is the note value of the signature's denominator,
+ * `beatTicks` long.
  */
-final case class Song(ppq: Int, tracks: Vector[SongTrack], bpm: Int, beatsPerBar: Int, beatTicks: Int) {
+final case class Song(
+    ppq: Int,
+    tracks: Vector[SongTrack],
+    bpm: Int,
+    beatsPerBar: Int,
+    beatTicks: Int,
+    tempoChanges: Vector[TempoChange] = Vector.empty,
+    meterChanges: Vector[MeterChange] = Vector.empty
+) {
 
+  lazy val tempos: TempoMap = if (tempoChanges.isEmpty) TempoMap.of(ppq, Vector(TempoChange(0, bpm))) else TempoMap(ppq, tempoChanges)
+
+  lazy val meters: MeterMap = if (meterChanges.isEmpty) MeterMap.of(ppq, Vector(MeterChange(0, beatsPerBar, beatTicks))) else MeterMap(meterChanges)
+
+  /** The length of a bar in the first time signature. */
   def barTicks: Int = beatsPerBar * beatTicks
 
   def hasGraces: Boolean = tracks.exists(_.notes.exists(_.grace))
@@ -21,8 +36,16 @@ final case class Song(ppq: Int, tracks: Vector[SongTrack], bpm: Int, beatsPerBar
 
   /** The end of the last note, rounded up to a whole bar. */
   def lengthTicks: Int = {
-    val last = tracks.flatMap(_.notes).map(_.end).maxOption.getOrElse(0)
-    math.max(1, (last + barTicks - 1) / barTicks) * barTicks
+    meters.ceilBar(tracks.flatMap(_.notes).map(_.end).maxOption.getOrElse(0))
+  }
+}
+
+object Song {
+
+  /** A song with the tempo and time signature changes a file carries; the first of each gives `bpm`, `beatsPerBar` and `beatTicks`. */
+  def of(ppq: Int, tracks: Vector[SongTrack], tempos: TempoMap, meters: MeterMap): Song = {
+    val first = meters.changes.head
+    Song(ppq, tracks, math.round(tempos.changes.head.bpm).toInt, first.beatsPerBar, first.beatTicks, tempos.changes, meters.changes)
   }
 }
 
@@ -32,15 +55,12 @@ object MidiFile {
   val MaxBytes: Int = 1_000_000
   val MaxNotes: Int = 20_000
   private val MaxNameLength = 40
-  private val DefaultBpm = 120
-  private val MinBpm = 20
-  private val MaxBpm = 300
 
   private final class Malformed(msg: String) extends Exception(msg)
 
   private final class Meta {
-    val tempos = Vector.newBuilder[(Int, Int)]
-    var signature: Option[(Int, Int)] = None // numerator, denominator
+    val tempos = Vector.newBuilder[TempoChange]
+    val signatures = Vector.newBuilder[(Int, Int, Int)] // tick, numerator, denominator
   }
 
   private final case class Event(tick: Int, channel: Int, pitch: Int, on: Boolean)
@@ -84,9 +104,10 @@ object MidiFile {
     }
     if (tracks.map(_.notes.size).sum > MaxNotes) throw new Malformed(s"Too many notes (limit $MaxNotes)")
     if (tracks.isEmpty) throw new Malformed("The file has no notes")
-    val lastTick = tracks.flatMap(_.notes.map(_.end)).max
-    val (beatsPerBar, denominator) = meta.signature.getOrElse((4, 4))
-    Song(division, tracks, averageBpm(meta.tempos.result(), lastTick), beatsPerBar, math.max(division * 4 / denominator, 1))
+    // Where two events share a tick the later one in the file wins, which `of` does by keeping the first of the reversed list.
+    val tempos = TempoMap.of(division, meta.tempos.result().reverse)
+    val meters = MeterMap.of(division, meta.signatures.result().reverse.map((tick, n, d) => MeterChange(tick, n, math.max(division * 4 / d, 1))))
+    Song.of(division, tracks, tempos, meters)
   }
 
   private def readTrack(d: Array[Byte], from: Int, until: Int, meta: Meta): RawTrack = {
@@ -132,7 +153,7 @@ object MidiFile {
         val len = varLen()
         if (kind == 0x51 && len == 3) {
           val t = (next() << 16) | (next() << 8) | next()
-          if (t > 0) meta.tempos += ((tick.toInt, t))
+          if (t > 0) meta.tempos += TempoChange(tick.toInt, 60_000_000.0 / t)
         } else if (kind == 0x03 && name.isEmpty) {
           val start = i
           skip(len)
@@ -141,9 +162,7 @@ object MidiFile {
           val numerator = next()
           val exponent = next()
           skip(len - 2)
-          if (meta.signature.isEmpty && numerator >= 1 && numerator <= 32 && exponent <= 5) {
-            meta.signature = Some((numerator, 1 << exponent))
-          }
+          if (numerator >= 1 && numerator <= 32 && exponent <= 5) meta.signatures += ((tick.toInt, numerator, 1 << exponent))
         } else skip(len)
       } else if (status == 0xf0 || status == 0xf7) skip(varLen())
       else {
@@ -184,19 +203,5 @@ object MidiFile {
     }
     open.keys.toList.foreach(close(_, endTick))
     out.result().sortBy(n => (n.start, n.pitch))
-  }
-
-  /** Tempo changes weighted by how long each lasts. Falls back to 120 bpm when the file sets none. */
-  private def averageBpm(tempos: Vector[(Int, Int)], lastTick: Int): Int = {
-    val sorted = tempos.sortBy(_._1)
-    if (sorted.isEmpty) DefaultBpm
-    else {
-      val spans = sorted.zip(sorted.drop(1).map(_._1) :+ math.max(lastTick, sorted.last._1 + 1)).map { case ((from, micros), until) =>
-        (60_000_000.0 / micros, math.max(until - from, 0).toDouble)
-      }
-      val weight = spans.map(_._2).sum
-      if (weight == 0) DefaultBpm
-      else math.round(spans.map((bpm, w) => bpm * w).sum / weight).toInt.max(MinBpm).min(MaxBpm)
-    }
   }
 }

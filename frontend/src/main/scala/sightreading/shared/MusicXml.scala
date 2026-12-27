@@ -4,7 +4,8 @@ package sightreading.shared
  * Reads a MusicXML score (the uncompressed `score-partwise` form) as a [[Song]]: every staff of every part is a
  * track, ties are joined, rests sound nothing. Grace notes become short notes (`SongNote.grace`): a slashed one sounds
  * just before the note it ornaments, which stays on the beat, an unslashed one takes the first part of that note's
- * length. The first tempo and time signature are used.
+ * length. Every tempo (sound element or metronome mark) and time signature is kept at the tick where it applies,
+ * repeated sections included; a text-only "rit." without a number is not a tempo.
  * Repeats, numbered endings, D.C., D.S., Fine and To Coda are followed ([[PlayOrder]]), so the song is as long as the
  * performance. Pure, like [[MidiFile]].
  */
@@ -13,9 +14,6 @@ object MusicXml {
   val MaxBytes: Int = 5_000_000
   private val MaxNameLength = 40
   private val MaxPpq = 7680
-  private val DefaultBpm = 120
-  private val MinBpm = 20
-  private val MaxBpm = 300
   private val Steps = Map("C" -> 0, "D" -> 2, "E" -> 4, "F" -> 5, "G" -> 7, "A" -> 9, "B" -> 11)
   /** With grace notes the tick rate is raised to at least this, so that a thirty-second is a whole number of ticks. */
   private val GraceMinPpq = 192
@@ -79,11 +77,13 @@ object MusicXml {
           e.name match {
             case "attributes" =>
               e.textOf("divisions").flatMap(_.toIntOption).filter(_ > 0).foreach(divisions = _)
-              e.child("time").foreach(meta.signature(_, ppq))
-            case "sound" => meta.tempo(e)
+              e.child("time").foreach(meta.signature(_, ppq, pos))
+            case "sound" => meta.tempo(e, pos)
             case "direction" =>
-              e.all("sound").foreach(meta.tempo)
-              e.all("direction-type").flatMap(_.all("metronome")).foreach(meta.metronome)
+              // A sound element's tempo is exact; the printed metronome mark is the fallback for the same direction.
+              val before = meta.tempos.size
+              e.all("sound").foreach(meta.tempo(_, pos))
+              if (meta.tempos.size == before) e.all("direction-type").flatMap(_.all("metronome")).foreach(meta.metronome(_, pos))
             case "backup"  => pos -= scale(number(e, "duration"))
             case "forward" => pos += scale(number(e, "duration")); furthest = math.max(furthest, pos)
             case "note" if e.has("grace") =>
@@ -152,13 +152,14 @@ object MusicXml {
 
     val named = tracks.result().filter(_._2.nonEmpty)
     if (named.isEmpty) throw new Malformed("The file has no notes")
-    val (beatsPerBar, beatTicks) = meta.time.getOrElse((4, ppq))
+    val firstMeter = MeterMap.of(ppq, meta.meters).changes.head
+    val barTicks = firstMeter.barTicks
     // A pickup measure is shorter than a bar: leave the missing part empty so that the bar lines fall where the score has them.
-    val shift = meta.pickup.filter(l => l > 0 && l < beatsPerBar * beatTicks).fold(0)(beatsPerBar * beatTicks - _)
+    val shift = meta.pickup.filter(l => l > 0 && l < barTicks).fold(0)(barTicks - _)
     val songTracks = named.zipWithIndex.map { case ((name, notes), i) =>
       SongTrack(i, if (name.isEmpty) s"Track ${i + 1}" else name, notes.map(n => n.copy(start = n.start + shift, end = n.end + shift, track = i)).sortBy(n => (n.start, n.pitch)))
     }
-    Song(ppq, songTracks, meta.bpm.getOrElse(DefaultBpm).max(MinBpm).min(MaxBpm), beatsPerBar, math.max(beatTicks, 1))
+    Song.of(ppq, songTracks, TempoMap.of(ppq, meta.tempos.map(c => c.copy(tick = c.tick + shift))), MeterMap.of(ppq, meta.meters.map(c => c.copy(tick = c.tick + shift))))
   }
 
   /**
@@ -185,26 +186,24 @@ object MusicXml {
     note.child("notations").flatMap(_.child("technical")).flatMap(_.child("fingering")).flatMap(_.text.find(c => c >= '1' && c <= '5')).map(_ - '0')
 
   private final class Meta {
-    var bpm = Option.empty[Int]
-    var time = Option.empty[(Int, Int)]
+    var tempos = Vector.empty[TempoChange]
+    var meters = Vector.empty[MeterChange]
     var pickup = Option.empty[Int]
 
-    def tempo(sound: XmlNode): Unit =
-      if (bpm.isEmpty) sound.attrs.get("tempo").flatMap(_.toDoubleOption).filter(_ > 0).foreach(t => bpm = Some(math.round(t).toInt))
+    def tempo(sound: XmlNode, tick: Int): Unit =
+      sound.attrs.get("tempo").flatMap(_.toDoubleOption).filter(_ > 0).foreach(t => tempos :+= TempoChange(tick, math.round(t).toDouble))
 
-    def metronome(m: XmlNode): Unit =
-      if (bpm.isEmpty) {
-        val unit = m.textOf("beat-unit").flatMap(BeatUnits.get)
-        val perMinute = m.textOf("per-minute").flatMap(_.toDoubleOption)
-        for (u <- unit; n <- perMinute if n > 0) bpm = Some(math.round(n * u * (if (m.has("beat-unit-dot")) 1.5 else 1.0)).toInt)
-      }
+    def metronome(m: XmlNode, tick: Int): Unit = {
+      val unit = m.textOf("beat-unit").flatMap(BeatUnits.get)
+      val perMinute = m.textOf("per-minute").flatMap(_.toDoubleOption)
+      for (u <- unit; n <- perMinute if n > 0) tempos :+= TempoChange(tick, math.round(n * u * (if (m.has("beat-unit-dot")) 1.5 else 1.0)).toDouble)
+    }
 
-    def signature(t: XmlNode, ppq: Int): Unit =
-      if (time.isEmpty) {
-        val beats = t.textOf("beats").map(_.split('+').flatMap(_.trim.toIntOption).sum)
-        val kind = t.textOf("beat-type").flatMap(_.toIntOption)
-        for (b <- beats; k <- kind if b >= 1 && b <= 32 && k >= 1 && k <= 64 && (ppq * 4) % k == 0) time = Some((b, ppq * 4 / k))
-      }
+    def signature(t: XmlNode, ppq: Int, tick: Int): Unit = {
+      val beats = t.textOf("beats").map(_.split('+').flatMap(_.trim.toIntOption).sum)
+      val kind = t.textOf("beat-type").flatMap(_.toIntOption)
+      for (b <- beats; k <- kind if b >= 1 && b <= 32 && k >= 1 && k <= 64 && (ppq * 4) % k == 0) meters :+= MeterChange(tick, b, math.max(ppq * 4 / k, 1))
+    }
   }
 
   private def marksOf(measures: Vector[XmlNode]): Vector[MeasureMarks] = {

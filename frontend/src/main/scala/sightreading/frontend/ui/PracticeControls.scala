@@ -31,7 +31,8 @@ object PracticeControls {
       song: Song,
       modes: Var[Map[Int, TrackMode]],
       loop: Var[LoopRange],
-      bpm: Var[Int],
+      speed: Var[Int],
+      playheadBpm: Var[Int],
       zoom: Var[Int],
       theme: Var[EffectTheme],
       intensity: Var[EffectIntensity],
@@ -149,13 +150,15 @@ object PracticeControls {
       value <-- c.listening.signal.map(l => if (l) "listen" else "practise")
     )
 
+  private val TempoTip = "How fast the song plays, as a percent of the written tempo; every tempo change in the song is scaled. Shown: the written tempo at the playhead, and the percent with the tempo it makes. Slower is easier to learn."
+
   def tempo(c: Ctx): HtmlElement =
     span(
       cls := "tempo",
-      title := "How fast the song plays, in beats per minute. Slower is easier to learn.",
+      title := TempoTip,
       label("Tempo"),
-      slider(SessionParams.MinBpm, SessionParams.MaxBpm, c.bpm.signal, v => c.bpm.set(v)).amend(title := "How fast the song plays, in beats per minute. Slower is easier to learn."),
-      b(cls := "bpm", child.text <-- c.bpm.signal.map(v => s"$v bpm"))
+      slider(SessionParams.MinSpeed, SessionParams.MaxSpeed, c.speed.signal, v => c.speed.set(v)).amend(title := TempoTip),
+      b(cls := "bpm", title := TempoTip, child.text <-- c.playheadBpm.signal.combineWith(c.speed.signal).map((written, percent) => Bars.tempoLabel(written, percent)))
     )
 
   def restartButton(c: Ctx): HtmlElement =
@@ -405,7 +408,7 @@ object PracticeControls {
         case _ => c.loop.set(c.loop.now()) // not a position: put the previous text back
       }
     def time(tick: LoopRange => Int): HtmlElement =
-      span(cls := "cap", title := "The time in the song where this loop edge is, at the current tempo.", child.text <-- c.loop.signal.combineWith(c.bpm.signal).map((r, b) => Bars.formatTime(tick(r).toDouble, c.song, b)))
+      span(cls := "cap", title := "The time in the song where this loop edge is, at the current tempo.", child.text <-- c.loop.signal.combineWith(c.speed.signal).map((r, s) => Bars.formatTime(tick(r).toDouble, c.song, s)))
     def nudge(end: String, by: Int => Unit): HtmlElement =
       group(
         button(tpe := "button", "-1 bar", title := s"Move the loop $end one bar earlier.", onClick --> { _ => by(-1) }),
