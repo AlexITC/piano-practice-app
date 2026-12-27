@@ -87,6 +87,12 @@ class MusicXmlSuite extends munit.FunSuite {
 
   private def parse(xml: String): Song = MusicXml.parse(xml.getBytes("UTF-8")).fold(e => fail(e), identity)
 
+  test("the finger of a note is read from its fingering, the first digit when there are several") {
+    def fingered(f: String) = s"<notations><technical><fingering>$f</fingering></technical></notations>"
+    val song = parse(score(measure(1, note("C", 4, 2, fingered("1")) + note("D", 4, 2, fingered("3-1")) + note("E", 4, 2, fingered("x")) + note("F", 4, 2), fourFour)))
+    assertEquals(song.tracks.head.notes.map(_.finger), Vector(Some(1), Some(3), None, None))
+  }
+
   test("pitches, durations and time signature") {
     val song = parse(score(measure(1, note("C", 4, 2) + note("D", 4, 2, alter = Some(1)) + note("A", 3, 4), fourFour)))
     assertEquals(song.ppq, 2)

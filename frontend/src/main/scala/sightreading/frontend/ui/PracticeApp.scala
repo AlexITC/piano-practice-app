@@ -179,6 +179,8 @@ object PracticeApp {
     val intensity = Var(initial.intensity)
     val loopStart = Var(initial.loopStart)
     val easy = Var(initial.easy)
+    val fingers = Var(initial.fingers)
+    val hasFingers = song.tracks.exists(_.notes.exists(_.finger.isDefined))
     val shortcutsOpen = Var(false)
     // True while a run waits at its beginning for the learner's first key.
     val holding = Var(false)
@@ -411,12 +413,12 @@ object PracticeApp {
 
     val splitNow = split.flatMap(_.at)
     val state: Signal[SessionState] =
-      Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal).map { (b, z, l, m, t, i, s, e) =>
-        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e, splitNow)
+      Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal, fingers.signal).map { (b, z, l, m, t, i, s, e, fg) =>
+        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e, splitNow, fg)
       }
 
     def snapshot(): SessionState =
-      SessionState(bpm.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow)
+      SessionState(bpm.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow, fingers.now())
     def savedText(s: SessionState): String = SavedSettings.render(SessionParams.encode(s, defaults, song))
 
     // The address bar follows the settings (without adding history entries), so a link reproduces them.
@@ -438,6 +440,7 @@ object PracticeApp {
       intensity.set(defaults.intensity)
       loopStart.set(defaults.loopStart)
       easy.set(defaults.easy)
+      fingers.set(defaults.fingers)
       restart(true)
     }
 
@@ -528,7 +531,7 @@ object PracticeApp {
           val (cx, kw) = emitAt(pitch)
           effects.sustain(currentTheme, cx, PracticeCanvas.LaneHeight.toDouble, kw, track, dtSeconds, power)
         }
-        val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, litTrack, wrong.keySet, waitingFor, currentTheme, repeats)
+        val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, litTrack, wrong.keySet, waitingFor, currentTheme, repeats, hasFingers && fingers.now())
         // Paused or waiting, nothing on screen changes: the picture is only redrawn when something it shows did, and
         // once more after the last particle died so none is left behind.
         val shownNow = (frameData, cssWidth, dpr, bpm.now(), strip.element.ref.clientWidth)
@@ -663,6 +666,22 @@ object PracticeApp {
           ),
           " Easy: one note of a chord is enough"
         ),
+        Option.when(hasFingers)(
+          label(
+            input(
+              tpe := "checkbox",
+              checked <-- fingers.signal,
+              inContext { el =>
+                onChange.mapToChecked --> { v =>
+                  el.ref.blur()
+                  fingers.set(v)
+                }
+              }
+            ),
+            " Fingering",
+            title := "The finger numbers the score carries, drawn on the notes"
+          )
+        ).toList,
         button(
           tpe := "button",
           "Restart",
