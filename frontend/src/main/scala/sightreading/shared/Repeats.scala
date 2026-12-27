@@ -16,7 +16,7 @@ object Repeats {
   def of(song: Song): Repeats = {
     val maxGap = song.beatTicks / 4
     val runs = song.tracks.flatMap { t =>
-      t.notes.groupBy(_.pitch).toVector.flatMap { (pitch, notes) =>
+      t.notes.filterNot(_.ornament).groupBy(_.pitch).toVector.flatMap { (pitch, notes) =>
         val sorted = notes.sortBy(_.start)
         val groups = sorted.drop(1).foldLeft(Vector(Vector(sorted.head))) { (acc, n) =>
           if (n.start - acc.last.last.end <= maxGap) acc.init :+ (acc.last :+ n) else acc :+ Vector(n)

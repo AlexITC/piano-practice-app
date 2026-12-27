@@ -44,18 +44,21 @@ final case class Practice(chords: Vector[Chord], index: Int, position: Double, h
 
 object Practice {
 
-  /** Notes starting within a thirty-second of each other count as one chord (hands rarely line up exactly); at a coarse tick rate (MusicXML with small divisions) only identical starts do. */
+  /**
+   * Notes starting within a thirty-second of each other count as one chord (hands rarely line up exactly); at a coarse tick rate (MusicXML with small divisions) only identical starts do.
+   * A note an ornament moved counts at its written start, so a rolled chord stays one step, and ornament notes are never steps.
+   */
   def chords(notes: Seq[SongNote], ppq: Int): Vector[Chord] = {
     val tolerance = ppq / 32
-    val sorted = notes.sortBy(_.start).toVector
-    val groups = sorted.foldLeft(Vector.empty[Chord]) { (acc, n) =>
+    def at(n: SongNote): Int = n.written.fold(n.start)(_._1)
+    val sorted = notes.filterNot(_.ornament).sortBy(at).toVector
+    sorted.foldLeft(Vector.empty[Chord]) { (acc, n) =>
       acc.lastOption match {
-        case Some(c) if n.start - c.tick <= tolerance =>
+        case Some(c) if at(n) - c.tick <= tolerance =>
           acc.init :+ c.copy(pitches = c.pitches + n.pitch, tracks = c.tracks.updated(n.pitch, n.track))
-        case _ => acc :+ Chord(n.start, Set(n.pitch), Map(n.pitch -> n.track))
+        case _ => acc :+ Chord(at(n), Set(n.pitch), Map(n.pitch -> n.track))
       }
     }
-    groups
   }
 
   /** A fresh run that begins `leadTicks` before the first chord, so its notes fall in from above. */

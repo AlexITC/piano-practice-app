@@ -23,6 +23,9 @@ object PracticeControls {
   /** Offered for a song with grace notes: whether they are played now, and how to change that. */
   final case class GracesControl(on: Boolean, change: Boolean => Unit)
 
+  /** Offered for a song with ornaments (trills, mordents, turns, rolled chords): whether they are played now, and how to change that. */
+  final case class OrnamentsControl(on: Boolean, change: Boolean => Unit)
+
   /** Offered when the song can keep its settings in the library folder. */
   final case class FolderControl(writable: Signal[Boolean], enable: () => Unit)
 
@@ -47,6 +50,7 @@ object PracticeControls {
       reducedMotion: Boolean,
       hands: Option[HandsControl],
       graces: Option[GracesControl],
+      ornaments: Option[OrnamentsControl],
       folder: Option[FolderControl],
       recording: Signal[Boolean],
       takes: Signal[Vector[TakeEntry]],
@@ -280,6 +284,25 @@ object PracticeControls {
             " Grace notes"
           ),
           caption("Short ornament notes before a main note.")
+        )
+      },
+      c.ornaments.toList.map { ctl =>
+        row(
+          label(
+            title := "Play the ornaments the score marks: trills, mordents, turns and rolled chords. The extra notes fall but are not asked for in Practise mode. Changing it reloads the song.",
+            input(
+              tpe := "checkbox",
+              checked := ctl.on,
+              inContext { el =>
+                onChange.mapToChecked --> { v =>
+                  el.ref.blur()
+                  ctl.change(v)
+                }
+              }
+            ),
+            " Ornaments"
+          ),
+          caption("Trills, mordents, turns and rolled chords.")
         )
       },
       c.hands.toList.map { ctl =>

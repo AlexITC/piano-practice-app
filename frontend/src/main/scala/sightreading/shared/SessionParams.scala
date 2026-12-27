@@ -18,13 +18,14 @@ final case class SessionState(
     split: Option[Int] = None,
     fingers: Boolean = true,
     output: SoundOutput = SoundOutput.Speakers,
-    graces: Boolean = true
+    graces: Boolean = true,
+    ornaments: Boolean = true
 )
 
 /**
  * The practice page's settings as query parameters: `speed` (percent of the written tempo; links and saved settings from
  * when this was a `bpm` still work, see [[speedFromBpm]]), `zoom`, `from` and `to` (bar.beat), `tracks` (one of
- * p, a, h per track for practise, plays itself, hidden), `fx`, `level` (effect intensity), `start` (`wait`), `easy` (`1`) and `split` (a pitch: the song's only track is split into hands there) and `fingers` (`0` hides the fingering a score carries) and `grace` (`0` leaves out the grace notes a score carries) and `out` (where the song's own sound goes: `midi`, `both` or `none`; speakers by default). Only what differs from the defaults is written,
+ * p, a, h per track for practise, plays itself, hidden), `fx`, `level` (effect intensity), `start` (`wait`), `easy` (`1`) and `split` (a pitch: the song's only track is split into hands there) and `fingers` (`0` hides the fingering a score carries) and `grace` (`0` leaves out the grace notes a score carries) and `ornaments` (`0` plays trills, mordents, turns and rolled chords as written) and `out` (where the song's own sound goes: `midi`, `both` or `none`; speakers by default). Only what differs from the defaults is written,
  * and anything invalid in a link falls back to its default. Pure.
  */
 object SessionParams {
@@ -40,7 +41,7 @@ object SessionParams {
   val MaxZoom = 300
   val DefaultZoom = 120
 
-  val Keys: Vector[String] = Vector("speed", "bpm", "zoom", "from", "to", "tracks", "fx", "level", "start", "easy", "split", "fingers", "out", "grace")
+  val Keys: Vector[String] = Vector("speed", "bpm", "zoom", "from", "to", "tracks", "fx", "level", "start", "easy", "split", "fingers", "out", "grace", "ornaments")
 
   private val letters = Map[TrackMode, Char](TrackMode.Practice -> 'p', TrackMode.Auto -> 'a', TrackMode.Hidden -> 'h')
   private val modeOf = letters.map(_.swap)
@@ -73,7 +74,8 @@ object SessionParams {
         Option.when(state.split != defaults.split)("split" -> state.split.fold("")(_.toString)).filter(_._2.nonEmpty),
         Option.when(state.fingers != defaults.fingers)("fingers" -> (if (state.fingers) "1" else "0")),
         Option.when(state.output != defaults.output)("out" -> state.output.param),
-        Option.when(state.graces != defaults.graces)("grace" -> (if (state.graces) "1" else "0"))
+        Option.when(state.graces != defaults.graces)("grace" -> (if (state.graces) "1" else "0")),
+        Option.when(state.ornaments != defaults.ornaments)("ornaments" -> (if (state.ornaments) "1" else "0"))
       ).flatten
 
   def decode(query: Map[String, String], defaults: SessionState, song: Song): SessionState = {
@@ -100,7 +102,8 @@ object SessionParams {
         case _         => defaults.fingers
       },
       query.get("out").map(v => SoundOutput.parse(Some(v))).getOrElse(defaults.output),
-      gracesOf(query)
+      gracesOf(query),
+      ornamentsOf(query)
     )
   }
 
@@ -117,6 +120,9 @@ object SessionParams {
 
   /** Whether grace notes are played: yes unless the settings say `grace=0`. */
   def gracesOf(query: Map[String, String]): Boolean = !query.get("grace").contains("0")
+
+  /** Whether ornaments (trills, mordents, turns, rolled chords) are played: yes unless the settings say `ornaments=0`. */
+  def ornamentsOf(query: Map[String, String]): Boolean = !query.get("ornaments").contains("0")
 
   /** The pitch the song's track is split at, when the settings carry a valid one. */
   def splitOf(query: Map[String, String]): Option[Int] =

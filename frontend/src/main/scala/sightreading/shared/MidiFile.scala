@@ -1,7 +1,12 @@
 package sightreading.shared
 
-/** One note of a song, in ticks. `track` indexes [[Song.tracks]]. `grace` marks an ornament note (MusicXML grace notes). */
-final case class SongNote(pitch: Int, start: Int, end: Int, track: Int, finger: Option[Int] = None, grace: Boolean = false)
+/**
+ * One note of a song, in ticks. `track` indexes [[Song.tracks]]. `grace` marks an ornament note (MusicXML grace notes).
+ * `ornament` marks a note an ornament (trill, mordent, turn) is played as: it falls and sounds but is never a step of
+ * the wait mode. `written` is the start and end the score has for a note an ornament changed (the main note of a
+ * trill, a note of a rolled chord); a rolled chord's notes share that start, which keeps them one step.
+ */
+final case class SongNote(pitch: Int, start: Int, end: Int, track: Int, finger: Option[Int] = None, grace: Boolean = false, ornament: Boolean = false, written: Option[(Int, Int)] = None)
 
 /** A hand or voice: one MIDI track, or one channel of a track that mixes several. */
 final case class SongTrack(index: Int, name: String, notes: Vector[SongNote])
@@ -33,6 +38,12 @@ final case class Song(
 
   /** The song without its grace notes. */
   def withoutGraces: Song = copy(tracks = tracks.map(t => t.copy(notes = t.notes.filterNot(_.grace))))
+
+  def hasOrnaments: Boolean = tracks.exists(_.notes.exists(n => n.ornament || n.written.isDefined))
+
+  /** The song as written: no ornament notes, and the notes an ornament changed back to their written times. */
+  def withoutOrnaments: Song =
+    copy(tracks = tracks.map(t => t.copy(notes = t.notes.filterNot(_.ornament).map(n => n.written.fold(n)((s, e) => n.copy(start = s, end = e, written = None))).sortBy(n => (n.start, n.pitch)))))
 
   /** The end of the last note, rounded up to a whole bar. */
   def lengthTicks: Int = {
