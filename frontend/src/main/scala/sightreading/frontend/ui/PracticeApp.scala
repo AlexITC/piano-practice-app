@@ -675,8 +675,6 @@ object PracticeApp {
         )
       },
       folder = store.filter(_.folderOffered).map(st => PracticeControls.FolderControl(st.folderWritable.signal, () => st.enableFolder(savedText(snapshot())))),
-      shortcutsOpen = shortcutsOpen,
-      controlKeys = controlKeys,
       recording = recording.signal,
       takes = takes.signal,
       replayNumber = replayNumber.signal,
@@ -743,6 +741,7 @@ object PracticeApp {
         span(fontWeight := "bold", child.text <-- holding.signal.map(h => if (h) "Play any key to start" else "")),
         span(color := "#666", child.text <-- wake.awake.map(a => if (a) "Screen kept awake" else "")),
         SoundControls.hint(sound),
+        PracticeControls.shortcutsButton(shortcutsOpen),
         span(
           cls := "hint",
           title := "Drag on the timeline strip to draw a loop. Hold Shift to snap to beats instead of bars.",
@@ -750,14 +749,7 @@ object PracticeApp {
           span(title := "Left and right arrow keys move one beat, Shift moves one bar.", "\u2190 \u2192 seek a beat, Shift a bar")
         )
       ),
-      Option.when(controlKeys)(
-        p(
-          cls := "legend",
-          title := "Press these keys together on the piano and hold them for a moment. A0 is its lowest key and C8 its highest. They never sound.",
-          span(fontWeight := "bold", "Piano shortcuts: "),
-          Gesture.values.toSeq.map(g => span(ControlKeys.legend(g)))
-        )
-      ).toList,
+      PracticeControls.shortcutsPanelFor(shortcutsOpen, controlKeys),
       strip.element,
       div(
         textAlign := "center",
