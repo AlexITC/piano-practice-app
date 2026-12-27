@@ -7,7 +7,7 @@ enum LoopStart {
 
 /** Everything on the practice page the learner can set; this is what the URL carries. */
 final case class SessionState(
-    bpm: Int,
+    speed: Int,
     zoom: Int,
     loop: LoopRange,
     modes: Vector[TrackMode],
@@ -22,19 +22,25 @@ final case class SessionState(
 )
 
 /**
- * The practice page's settings as query parameters: `bpm`, `zoom`, `from` and `to` (bar.beat), `tracks` (one of
+ * The practice page's settings as query parameters: `speed` (percent of the written tempo; links and saved settings from
+ * when this was a `bpm` still work, see [[speedFromBpm]]), `zoom`, `from` and `to` (bar.beat), `tracks` (one of
  * p, a, h per track for practise, plays itself, hidden), `fx`, `level` (effect intensity), `start` (`wait`), `easy` (`1`) and `split` (a pitch: the song's only track is split into hands there) and `fingers` (`0` hides the fingering a score carries) and `grace` (`0` leaves out the grace notes a score carries) and `out` (where the song's own sound goes: `midi`, `both` or `none`; speakers by default). Only what differs from the defaults is written,
  * and anything invalid in a link falls back to its default. Pure.
  */
 object SessionParams {
 
+  /** The tempo setting is a percent of the written tempo. */
+  val MinSpeed = 10
+  val MaxSpeed = 200
+  val DefaultSpeed = 100
+  /** The range an old `bpm` link could carry. */
   val MinBpm = 20
   val MaxBpm = 300
   val MinZoom = 40
   val MaxZoom = 300
   val DefaultZoom = 120
 
-  val Keys: Vector[String] = Vector("bpm", "zoom", "from", "to", "tracks", "fx", "level", "start", "easy", "split", "fingers", "out", "grace")
+  val Keys: Vector[String] = Vector("speed", "bpm", "zoom", "from", "to", "tracks", "fx", "level", "start", "easy", "split", "fingers", "out", "grace")
 
   private val letters = Map[TrackMode, Char](TrackMode.Practice -> 'p', TrackMode.Auto -> 'a', TrackMode.Hidden -> 'h')
   private val modeOf = letters.map(_.swap)
@@ -42,7 +48,7 @@ object SessionParams {
   /** The first track is the learner's, the others play themselves, and the loop is the song's first bars. */
   def defaults(song: Song, reducedMotion: Boolean): SessionState =
     SessionState(
-      song.bpm,
+      DefaultSpeed,
       DefaultZoom,
       LoopRange.opening(song),
       song.tracks.map(t => if (t.index == 0) TrackMode.Practice else TrackMode.Auto),
@@ -54,7 +60,7 @@ object SessionParams {
 
   def encode(state: SessionState, defaults: SessionState, song: Song): Vector[(String, String)] =
     Vector(
-      Option.when(state.bpm != defaults.bpm)("bpm" -> state.bpm.toString),
+      Option.when(state.speed != defaults.speed)("speed" -> state.speed.toString),
       Option.when(state.zoom != defaults.zoom)("zoom" -> state.zoom.toString)
     ).flatten ++
       (if (state.loop != defaults.loop) Vector("from" -> Bars.format(state.loop.start, song), "to" -> Bars.format(state.loop.end, song)) else Vector.empty) ++
@@ -71,8 +77,6 @@ object SessionParams {
       ).flatten
 
   def decode(query: Map[String, String], defaults: SessionState, song: Song): SessionState = {
-    def int(key: String, low: Int, high: Int): Option[Int] =
-      query.get(key).flatMap(_.toIntOption).filter(v => v >= low && v <= high)
     val loop = for {
       a <- query.get("from").flatMap(Bars.parse(_, song))
       b <- query.get("to").flatMap(Bars.parse(_, song))
@@ -81,8 +85,8 @@ object SessionParams {
       query.get("tracks").flatMap(_.lift(i)).flatMap(modeOf.get).getOrElse(default)
     }
     SessionState(
-      int("bpm", MinBpm, MaxBpm).getOrElse(defaults.bpm),
-      int("zoom", MinZoom, MaxZoom).getOrElse(defaults.zoom),
+      speedOf(query, song).getOrElse(defaults.speed),
+      int(query, "zoom", MinZoom, MaxZoom).getOrElse(defaults.zoom),
       loop.getOrElse(defaults.loop),
       modes,
       query.get("fx").flatMap(v => EffectTheme.values.find(_.toString == v)).getOrElse(defaults.theme),
@@ -99,6 +103,17 @@ object SessionParams {
       gracesOf(query)
     )
   }
+
+  /** The percent of the written tempo an old `bpm` setting meant for this song, kept inside the speed range. */
+  def speedFromBpm(bpm: Int, song: Song): Int =
+    math.round(100.0 * bpm / math.max(song.bpm, 1)).toInt.max(MinSpeed).min(MaxSpeed)
+
+  /** The speed a link or saved settings carry: `speed`, else an old `bpm` converted for the song. */
+  def speedOf(query: Map[String, String], song: Song): Option[Int] =
+    int(query, "speed", MinSpeed, MaxSpeed).orElse(int(query, "bpm", MinBpm, MaxBpm).map(speedFromBpm(_, song)))
+
+  private def int(query: Map[String, String], key: String, low: Int, high: Int): Option[Int] =
+    query.get(key).flatMap(_.toIntOption).filter(v => v >= low && v <= high)
 
   /** Whether grace notes are played: yes unless the settings say `grace=0`. */
   def gracesOf(query: Map[String, String]): Boolean = !query.get("grace").contains("0")

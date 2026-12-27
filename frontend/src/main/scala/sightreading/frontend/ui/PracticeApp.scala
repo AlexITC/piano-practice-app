@@ -186,7 +186,9 @@ object PracticeApp {
     val initial = SessionParams.decode(activeSettings(saved), defaults, song)
     val modes = Var(initial.modes.zipWithIndex.map((m, i) => i -> m).toMap)
     val loop = Var(initial.loop)
-    val bpm = Var(initial.bpm)
+    val speed = Var(initial.speed)
+    // The written tempo at the playhead, for the tempo label.
+    val playheadBpm = Var(song.bpm)
     val zoom = Var(initial.zoom)
     val progress = Var((0, 0))
     val pass = Var(1)
@@ -241,7 +243,7 @@ object PracticeApp {
     var wrong = Map.empty[Int, Double]
     var stalled = false
     var clock = 0.0
-    val bars = song.lengthTicks / song.barTicks
+    val bars = song.meters.barCount(song.lengthTicks)
 
     // A new run. Practising: the learner's tracks decide the chords, the auto-play tracks sound as the song passes.
     // Listening: every shown track sounds, over the whole song, from where it is now unless told otherwise.
@@ -300,11 +302,11 @@ object PracticeApp {
     // The paused position, to the nearest beat, becomes one end of the loop.
     def setLoopStartHere(): Unit = {
       val p = math.max(practice.position, 0.0).round.toInt
-      applyLoop(LoopRange.clamp(p, math.max(loop.now().end, p + song.beatTicks), song))
+      applyLoop(LoopRange.clamp(p, math.max(loop.now().end, song.meters.beatAfter(p)), song))
     }
     def setLoopEndHere(): Unit = {
       val p = math.max(practice.position, 0.0).round.toInt
-      applyLoop(LoopRange.clamp(math.min(loop.now().start, p - song.beatTicks), p, song))
+      applyLoop(LoopRange.clamp(math.min(loop.now().start, song.meters.beatBefore(p)), p, song))
     }
     def stepLoop(direction: Int): Unit = {
       val r = loop.now()
@@ -373,7 +375,9 @@ object PracticeApp {
           takeCount += 1
           val d = new js.Date()
           val name = Take.fileName(d.getFullYear().toInt, d.getMonth().toInt + 1, d.getDate().toInt, d.getHours().toInt, d.getMinutes().toInt, d.getSeconds().toInt)
-          val file = MidiWriter.write(take, bpm.now(), song.beatsPerBar, song.beatTicks)
+          val at = math.max(practice.position, 0.0).toInt
+          val playedBpm = math.round(song.tempos.bpmAt(at) * speed.now() / 100.0).toInt
+          val file = MidiWriter.write(take, playedBpm, song.meters.beatsPerBarAt(at), song.meters.beatTicksAt(at))
           val url = dom.URL.createObjectURL(new dom.Blob(js.Array[dom.BlobPart](byteArray2Int8Array(file)), js.Dynamic.literal(`type` = "audio/midi").asInstanceOf[dom.BlobPropertyBag]))
           val all = takes.now() :+ TakeEntry(takeCount, take, name, url)
           all.dropRight(Take.Kept).foreach(e => dom.URL.revokeObjectURL(e.url))
@@ -451,12 +455,12 @@ object PracticeApp {
 
     val splitNow = split.flatMap(_.at)
     val state: Signal[SessionState] =
-      Signal.combine(bpm.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal, fingers.signal.combineWith(output.signal)).map { (b, z, l, m, t, i, s, e, fo) =>
+      Signal.combine(speed.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal, fingers.signal.combineWith(output.signal)).map { (b, z, l, m, t, i, s, e, fo) =>
         SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e, splitNow, fo._1, fo._2, graces)
       }
 
     def snapshot(): SessionState =
-      SessionState(bpm.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow, fingers.now(), output.now(), graces)
+      SessionState(speed.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow, fingers.now(), output.now(), graces)
     def savedText(s: SessionState): String = SavedSettings.render(SessionParams.encode(s, defaults, song))
 
     // The address bar follows the settings (without adding history entries), so a link reproduces them.
@@ -480,7 +484,7 @@ object PracticeApp {
     def resetToDefaults(): Unit = {
       modes.set(defaults.modes.zipWithIndex.map((m, i) => i -> m).toMap)
       loop.set(defaults.loop)
-      bpm.set(defaults.bpm)
+      speed.set(defaults.speed)
       zoom.set(defaults.zoom)
       theme.set(defaults.theme)
       intensity.set(defaults.intensity)
@@ -497,6 +501,9 @@ object PracticeApp {
     var laneHeight = PracticeCanvas.MinLaneHeight
     // Dragging the falling notes (or the wheel) scrubs: notes moving down is the song moving forward.
     var scrub = Option.empty[(Double, Double)]
+    // The song position `dy` pixels further along the lane, which is laid out at one speed whatever the tempo.
+    def laneMoved(from: Double, dy: Double): Double =
+      song.tempos.unlayout(song.tempos.layout(from) + dy * song.beatTicks / zoom.now())
     lazy val canvas: ReactiveHtmlElement[dom.html.Canvas] = canvasTag(
       display.block,
       width := "100%",
@@ -511,11 +518,11 @@ object PracticeApp {
         }
       },
       onPointerMove --> { ev =>
-        scrub.foreach((y0, p0) => seekTo(p0 + (ev.clientY - y0) * song.beatTicks / zoom.now()))
+        scrub.foreach((y0, p0) => seekTo(laneMoved(p0, ev.clientY - y0)))
       },
       onPointerUp --> { _ => scrub = None; scrubbing = false },
       onPointerCancel --> { _ => scrub = None; scrubbing = false },
-      onWheel.preventDefault --> { ev => seekTo(practice.position + ev.deltaY * song.beatTicks / zoom.now()) }
+      onWheel.preventDefault --> { ev => seekTo(laneMoved(practice.position, ev.deltaY)) }
     )
     // The lane takes what the window leaves below the controls, so the piano stays at the bottom of the window.
     def fitLane(): Int = {
@@ -535,7 +542,7 @@ object PracticeApp {
         last = now
         clock = now
         val before = practice.position
-        practice = if (holding.now() || paused.now() || scrubbing || replay.isDefined) practice else practice.advance(dt * bpm.now() * song.ppq / 60000.0)
+        practice = if (holding.now() || paused.now() || scrubbing || replay.isDefined) practice else practice.advance(song.tempos.advance(before, dt / 1000.0, speed.now() / 100.0) - before)
         val after = practice.position
         val waiting = practice.current.exists(c => after >= c.tick)
         AutoPlay.events(autoNotes, before, after).foreach {
@@ -591,13 +598,15 @@ object PracticeApp {
         val frameData = PracticeCanvas.Frame(song, shown, after, zoom.now(), loop.now(), lit, litTrack, wrong.keySet, waitingFor, currentTheme, repeats, hasFingers && fingers.now(), laneHeight)
         // Paused or waiting, nothing on screen changes: the picture is only redrawn when something it shows did, and
         // once more after the last particle died so none is left behind.
-        val shownNow = (frameData, cssWidth, dpr, bpm.now(), strip.element.ref.clientWidth)
+        val shownNow = (frameData, cssWidth, dpr, speed.now(), strip.element.ref.clientWidth)
         val animating = effects.particles.nonEmpty
         if (animating || animatedBefore || !lastDrawn.contains(shownNow)) {
           lastDrawn = Some(shownNow)
           animatedBefore = animating
-          val bar = math.min((math.max(after, 0.0) / song.barTicks).toInt + 1, bars)
-          position.set(s"Bar $bar / $bars, ${Bars.formatTime(after, song, bpm.now())} / ${Bars.formatTime(song.lengthTicks.toDouble, song, bpm.now())}")
+          val bar = math.min(song.meters.barOf(math.max(after, 0.0).toInt) + 1, bars)
+          position.set(s"Bar $bar / $bars, ${Bars.formatTime(after, song, speed.now())} / ${Bars.formatTime(song.lengthTicks.toDouble, song, speed.now())}")
+          val written = math.round(song.tempos.bpmAt(after)).toInt
+          if (playheadBpm.now() != written) playheadBpm.set(written)
           strip.draw(after, shown)
           val pxW = math.round(cssWidth * dpr).toInt
           val totalHeight = laneHeight + PracticeCanvas.KeyboardHeight
@@ -639,7 +648,12 @@ object PracticeApp {
         case _ => false
       }
       if (!typing && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-        val step = (if (ev.shiftKey) song.barTicks else song.beatTicks).toDouble
+        // A beat (a bar with Shift) from the position, following the time signature there.
+        def moved(direction: Int): Double = {
+          val at = practice.position
+          if (at < 0) at + direction * song.beatTicks
+          else (if (ev.shiftKey) song.meters.moveBars(at.toInt, direction) else song.meters.moveBeats(at.toInt, direction)).toDouble
+        }
         ev.code match {
           case "Space" if !ev.repeat =>
             ev.preventDefault()
@@ -648,8 +662,8 @@ object PracticeApp {
               case _ => ()
             }
             togglePause()
-          case "ArrowLeft"  => ev.preventDefault(); seekTo(practice.position - step)
-          case "ArrowRight" => ev.preventDefault(); seekTo(practice.position + step)
+          case "ArrowLeft"  => ev.preventDefault(); seekTo(moved(-1))
+          case "ArrowRight" => ev.preventDefault(); seekTo(moved(1))
           case "Home"       => ev.preventDefault(); seekTo(loop.now().start.toDouble)
           case "KeyS"       => ev.preventDefault(); settingsOpen.update(!_)
           case _            => ()
@@ -674,7 +688,8 @@ object PracticeApp {
       song = song,
       modes = modes,
       loop = loop,
-      bpm = bpm,
+      speed = speed,
+      playheadBpm = playheadBpm,
       zoom = zoom,
       theme = theme,
       intensity = intensity,

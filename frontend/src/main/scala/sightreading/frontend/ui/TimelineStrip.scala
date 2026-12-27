@@ -61,8 +61,8 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
           val r = loop()
           val edge = if (ev.shiftKey) t else LoopRange.nearestBar(t, song)
           d match {
-            case Drag.Start => draft = Some(LoopRange.clamp(math.min(edge, r.end - song.beatTicks), r.end, song))
-            case Drag.End   => draft = Some(LoopRange.clamp(r.start, math.max(edge, r.start + song.beatTicks), song))
+            case Drag.Start => draft = Some(LoopRange.clamp(math.min(edge, song.meters.beatBefore(r.end)), r.end, song))
+            case Drag.End   => draft = Some(LoopRange.clamp(r.start, math.max(edge, song.meters.beatAfter(r.start)), song))
             case Drag.Fresh(anchor, anchorX) =>
               if (math.abs(px - anchorX) >= MinDragPx)
                 draft = Some(if (ev.shiftKey) LoopRange.clamp(math.min(anchor, t), math.max(anchor, t), song) else LoopRange.wholeBars(anchor, t, song))
@@ -107,7 +107,8 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
     ctx.fillStyle = "#15171c"
     ctx.fillRect(0, 0, cssWidth, Height)
     ctx.fillStyle = "#2a2f3a"
-    (0 until song.lengthTicks by song.barTicks).foreach(t => ctx.fillRect(px(t.toDouble), 0, 1, Height))
+    val bars = song.meters.barCount(song.lengthTicks)
+    (0 until bars).foreach(b => ctx.fillRect(px(song.meters.barStart(b).toDouble), 0, 1, Height))
     song.tracks.filter(t => shown(t.index)).foreach { t =>
       ctx.fillStyle = PracticeCanvas.color(t.index)
       t.notes.foreach { n =>
@@ -116,11 +117,10 @@ final class TimelineStrip(song: Song, loop: () => LoopRange, onSelect: LoopRange
       }
     }
     // Bar numbers, as sparse as the width needs so they never touch.
-    val bars = (song.lengthTicks + song.barTicks - 1) / song.barTicks
-    val every = Iterator.iterate(1)(_ * 2).find(n => px((n * song.barTicks).toDouble) >= LabelPx).getOrElse(1)
+    val every = Iterator.iterate(1)(_ * 2).find(n => px(n.toDouble * song.lengthTicks / bars) >= LabelPx).getOrElse(1)
     ctx.fillStyle = "#8a93a6"
     ctx.font = "10px sans-serif"
-    (0 until bars by every).foreach(b => ctx.fillText((b + 1).toString, px((b * song.barTicks).toDouble) + 2, 10))
+    (0 until bars by every).foreach(b => ctx.fillText((b + 1).toString, px(song.meters.barStart(b).toDouble) + 2, 10))
     val r = draft.getOrElse(loop())
     ctx.fillStyle = "rgba(255,255,255,0.12)"
     ctx.fillRect(px(r.start.toDouble), 0, px((r.end - r.start).toDouble), Height)

@@ -6,7 +6,7 @@ object Bars {
   private val Pattern = """(\d{1,4})(?:\.(\d{1,2}))?""".r
 
   def format(tick: Int, song: Song): String =
-    s"${tick / song.barTicks + 1}.${(tick % song.barTicks) / song.beatTicks + 1}"
+    s"${song.meters.barOf(tick) + 1}.${song.meters.beatInBar(tick) + 1}"
 
   /** "3" is bar 3 beat 1, "3.2" is bar 3 beat 2. Anything else, or a beat outside the bar, is None. */
   def parse(text: String, song: Song): Option[Int] =
@@ -14,23 +14,28 @@ object Bars {
       case Pattern(bar, beat) =>
         val b = bar.toInt
         val n = Option(beat).fold(1)(_.toInt)
-        if (b >= 1 && n >= 1 && n <= song.beatsPerBar) Some((b - 1) * song.barTicks + (n - 1) * song.beatTicks) else None
+        val start = song.meters.barStart(b - 1)
+        if (b >= 1 && n >= 1 && n <= song.meters.beatsPerBarAt(start)) Some(start + (n - 1) * song.meters.beatTicksAt(start)) else None
       case _ => None
     }
 
-  /** Minutes and seconds of a tick position at a constant tempo; before the start counts as 0:00. */
-  def formatTime(ticks: Double, song: Song, bpm: Int): String = {
-    val seconds = (math.max(ticks, 0.0) / song.ppq * 60.0 / bpm).toInt
+  /** Minutes and seconds of a tick position through the song's tempo changes at `speed` percent of the written tempo; before the start counts as 0:00. */
+  def formatTime(ticks: Double, song: Song, speed: Int): String = {
+    val seconds = song.tempos.secondsAt(math.max(ticks, 0.0), speed / 100.0).toInt
     val rest = seconds % 60
     s"${seconds / 60}:${if (rest < 10) "0" else ""}$rest"
   }
 
+  /** The tempo as written and, when the speed is not 100, the percent and the tempo it makes: "♩=120" or "♩=120 · 50% = 60". */
+  def tempoLabel(writtenBpm: Int, speed: Int): String =
+    if (speed == 100) s"♩=$writtenBpm" else s"♩=$writtenBpm · $speed% = ${math.round(writtenBpm * speed / 100.0)}"
+
   /** A loop the way it is said: "bars 5 to 8" for whole bars (the end included), bar.beat positions otherwise. */
   def describe(start: Int, end: Int, song: Song): String = {
-    val bar = song.barTicks
-    if (start % bar == 0 && (end % bar == 0 || end == song.lengthTicks)) {
-      val first = start / bar + 1
-      val last = (end + bar - 1) / bar
+    val meters = song.meters
+    if (meters.isBarLine(start) && (meters.isBarLine(end) || end == song.lengthTicks)) {
+      val first = meters.barOf(start) + 1
+      val last = meters.barCount(end)
       if (first == last) s"bar $first" else s"bars $first to $last"
     } else s"${format(start, song)} to ${format(end, song)}"
   }

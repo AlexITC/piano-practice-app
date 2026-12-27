@@ -218,3 +218,43 @@ class LoopStepsSuite extends munit.FunSuite {
     assertEquals(Bars.describe(0, song.lengthTicks, song), "bars 1 to 16")
   }
 }
+
+class TempoAndMeterChangeSuite extends munit.FunSuite {
+
+  // 480 ppq: 4/4 for two bars, then 3/4; 120 bpm for the first bar, then 60. The last note ends inside bar 4.
+  private val song = Song.of(
+    480,
+    Vector(SongTrack(0, "A", Vector(SongNote(60, 0, 6000, 0)))),
+    TempoMap.of(480, Vector(TempoChange(0, 120), TempoChange(1920, 60))),
+    MeterMap.of(480, Vector(MeterChange(0, 4, 480), MeterChange(3840, 3, 480)))
+  )
+
+  test("bar numbers and positions follow the time signature") {
+    assertEquals(song.lengthTicks, 6720)
+    assertEquals(Bars.format(5280 + 480, song), "4.2")
+    assertEquals(Bars.parse("3.3", song), Some(3840 + 960))
+    assertEquals(Bars.parse("3.4", song), None) // three beats in a 3/4 bar
+    assertEquals(Bars.parse("2.4", song), Some(1920 + 1440))
+    assertEquals(Bars.describe(3840, 6720, song), "bars 3 to 4")
+    assertEquals(Bars.describe(0, 3840, song), "bars 1 to 2")
+  }
+
+  test("loops move and snap by the bars of the signature they are in") {
+    assertEquals(LoopRange.opening(song), LoopRange(0, 6720)) // four bars of 4/4, 4/4, 3/4, 3/4 is the whole song
+    assertEquals(LoopRange.wholeBars(4000, 6000, song), LoopRange(3840, 6720))
+    assertEquals(LoopRange.nudgeEnd(LoopRange(0, 3840), 1, song), LoopRange(0, 5280))
+    assertEquals(LoopRange.nudgeStart(LoopRange(0, 6720), 2, song), LoopRange(3840, 6720))
+    assertEquals(LoopRange.half(LoopRange(0, 5280), song), Some(LoopRange(0, 1920)))
+    assertEquals(LoopRange.half(LoopRange(1920, 5280), song), Some(LoopRange(1920, 3840)))
+    assertEquals(LoopRange.nearestBar(5000, song), 5280)
+    assertEquals(LoopRange.clamp(3500, 3900, song), LoopRange(3360, 3840))
+  }
+
+  test("time follows the tempo changes and the speed percent") {
+    // Four beats at 120 bpm are 2 s, then four beats at 60 bpm are 4 s.
+    assertEquals(Bars.formatTime(3840, song, 100), "0:06")
+    assertEquals(Bars.formatTime(3840, song, 50), "0:12")
+    assertEquals(Bars.tempoLabel(120, 100), "♩=120")
+    assertEquals(Bars.tempoLabel(120, 50), "♩=120 · 50% = 60")
+  }
+}
