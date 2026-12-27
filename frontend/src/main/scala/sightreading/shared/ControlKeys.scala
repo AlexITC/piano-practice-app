@@ -47,19 +47,6 @@ object ControlKeys {
     case Gesture.Record   => "Record, stop"
   }
 
-  /** One word for a gesture, for the line that lists them all. */
-  def label(g: Gesture): String = g match {
-    case Gesture.Restart  => "Restart"
-    case Gesture.Previous => "Previous"
-    case Gesture.Next     => "Next"
-    case Gesture.Half     => "Half"
-    case Gesture.Double   => "Double"
-    case Gesture.Record   => "Record"
-  }
-
-  /** "Restart A0+B0+C1": the gesture and the keys that make it. */
-  def legend(g: Gesture): String = s"${label(g)} ${keys(g).toSeq.sorted.map(NoteNames.name(_, NoteLanguage.English)).mkString("+")}"
-
   def describe(g: Gesture): String = g match {
     case Gesture.Restart  => "Start the current loop again."
     case Gesture.Previous => "The same number of bars, one step earlier."

@@ -43,8 +43,6 @@ object PracticeControls {
       reducedMotion: Boolean,
       hands: Option[HandsControl],
       folder: Option[FolderControl],
-      shortcutsOpen: Var[Boolean],
-      controlKeys: Boolean,
       recording: Signal[Boolean],
       takes: Signal[Vector[TakeEntry]],
       replayNumber: Signal[Option[Int]],
@@ -417,16 +415,10 @@ object PracticeControls {
     )
   }
 
-  /** Piano shortcuts, Record, the takes list, saving in the folder, Reset to defaults. */
+  /** Record, the takes list, saving in the folder, Reset to defaults. */
   def toolsGroup(c: Ctx): HtmlElement =
     rows(
       row(
-        button(
-          tpe := "button",
-          title := "Show the key combinations on the lowest and highest piano keys that control the app.",
-          child.text <-- c.shortcutsOpen.signal.map(o => if (o) "Hide piano shortcuts" else "Piano shortcuts"),
-          onClick --> { _ => c.shortcutsOpen.update(!_) }
-        ),
         button(
           tpe := "button",
           title := "Record what you play on the piano. A7, B7 and C8 together start and stop it.",
@@ -443,7 +435,6 @@ object PracticeControls {
           )
         }
       ),
-      child.maybe <-- c.shortcutsOpen.signal.map(open => Option.when(open)(shortcutsPanel(c.controlKeys))),
       child.maybe <-- c.takes.map(t => Option.when(t.nonEmpty)(takesPanel(c.takes, c.replayNumber, c.recording, c.toggleReplay))),
       row(
         button(
@@ -455,6 +446,20 @@ object PracticeControls {
         caption("Puts every setting back to its default.", below = false)
       )
     )
+
+  /** The toggle for the shortcuts panel; it sits in the status row of the main page. */
+  def shortcutsButton(open: Var[Boolean]): HtmlElement =
+    button(
+      tpe := "button",
+      cls := "linkish",
+      title := "Show the key combinations on the lowest and highest piano keys that control the app.",
+      child.text <-- open.signal.map(o => if (o) "Hide piano shortcuts" else "Piano shortcuts"),
+      onClick --> { _ => open.update(!_) }
+    )
+
+  /** The panel the button opens, collapsed by default. */
+  def shortcutsPanelFor(open: Var[Boolean], available: Boolean): Modifier[HtmlElement] =
+    child.maybe <-- open.signal.map(o => Option.when(o)(shortcutsPanel(available)))
 
   /** The piano gestures with a picture each, and the few keys of the computer keyboard. */
   private def shortcutsPanel(available: Boolean): HtmlElement =
