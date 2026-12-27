@@ -11,11 +11,12 @@ import com.raquo.laminar.nodes.ReactiveHtmlElement
 import org.scalajs.dom
 
 import sightreading.frontend.audio.Synth
+import sightreading.frontend.ui.PracticeControls.TakeEntry
 import sightreading.frontend.library.{SongFile, SongStore}
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.library.Library
 import sightreading.frontend.system.ScreenWakeLock
-import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, EffectIntensity, EffectTheme, Gesture, HandSplit, InputMode, LibraryScan, LoopRange, LoopStart, MidiWriter, NoteLanguage, NoteNames, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, Take, TakeEvent, TrackMode, Velocity}
+import sightreading.shared.{AutoPlay, Bars, Chord, ControlKeys, Gesture, HandSplit, InputMode, LibraryScan, LoopRange, LoopStart, MidiWriter, ParticleSystem, PitchEvent, Played, Practice, PracticeOutcome, Recorder, Repeats, SavedSettings, SessionParams, SessionState, Song, SongNote, Take, TakeEvent, TrackMode, Velocity}
 
 /** Practice from a MIDI file: falling notes that wait for the right keys, played on a real piano over Web MIDI. */
 object PracticeApp {
@@ -24,9 +25,6 @@ object PracticeApp {
   private val NoticeMs = 3500.0
   private val LeadBeats = 2
   private val MaxFrameMs = 100.0
-
-  /** A recording kept for a while: shown in the list, played back, or downloaded from its `url`. */
-  private final case class TakeEntry(number: Int, take: Take, name: String, url: String)
 
   /** A take being played back: what is still to sound, and when it began. */
   private final case class Replaying(number: Int, pending: List[TakeEvent], startedAt: Double)
@@ -182,6 +180,8 @@ object PracticeApp {
     val fingers = Var(initial.fingers)
     val hasFingers = song.tracks.exists(_.notes.exists(_.finger.isDefined))
     val shortcutsOpen = Var(false)
+    val settingsOpen = Var(false)
+    val sound = new SoundControls.Model(synth)
     // True while a run waits at its beginning for the learner's first key.
     val holding = Var(false)
     // Listen: every track plays by itself and nothing waits. Practise: the wait mode. A song from the library opens
@@ -592,6 +592,7 @@ object PracticeApp {
           case "ArrowLeft"  => ev.preventDefault(); seekTo(practice.position - step)
           case "ArrowRight" => ev.preventDefault(); seekTo(practice.position + step)
           case "Home"       => ev.preventDefault(); seekTo(loop.now().start.toDouble)
+          case "KeyS"       => ev.preventDefault(); settingsOpen.update(!_)
           case _            => ()
         }
       }
@@ -609,6 +610,53 @@ object PracticeApp {
         ev.preventDefault()
         ev.stopImmediatePropagation() // the key that stops a take is not also Space, a seek or a typed letter
       }
+
+    val controls = PracticeControls.Ctx(
+      song = song,
+      modes = modes,
+      loop = loop,
+      bpm = bpm,
+      zoom = zoom,
+      theme = theme,
+      intensity = intensity,
+      loopStart = loopStart,
+      easy = easy,
+      fingers = fingers,
+      listening = listening,
+      paused = paused,
+      hasFingers = hasFingers,
+      reducedMotion = reducedMotion,
+      hands = split.map { ctl =>
+        PracticeControls.HandsControl(
+          ctl.at,
+          at => {
+            // The song is rebuilt with its new tracks and reads its settings again, so they are written first.
+            val next = snapshot().copy(modes = defaults.modes, split = at)
+            writeUrl(next)
+            store.foreach(_.save(savedText(next)))
+            ctl.change(at)
+          }
+        )
+      },
+      folder = store.filter(_.folderOffered).map(st => PracticeControls.FolderControl(st.folderWritable.signal, () => st.enableFolder(savedText(snapshot())))),
+      shortcutsOpen = shortcutsOpen,
+      controlKeys = controlKeys,
+      recording = recording.signal,
+      takes = takes.signal,
+      replayNumber = replayNumber.signal,
+      restart = () => restart(true),
+      togglePause = () => togglePause(),
+      setListening = m => { listening.set(m); paused.set(false); restart(true) },
+      setEasy = e => { easy.set(e); practice = practice.copy(easy = e) },
+      loopStartHere = () => setLoopStartHere(),
+      loopEndHere = () => setLoopEndHere(),
+      goTo = t => seekTo(t.toDouble),
+      applyLoop = applyLoop,
+      stepLoop = stepLoop,
+      toggleRecording = () => toggleRecording(),
+      toggleReplay = toggleReplay,
+      resetToDefaults = () => resetToDefaults()
+    )
 
     div(
       midi.events --> Observer[NoteEvent](onNote),
@@ -637,166 +685,32 @@ object PracticeApp {
         ticker.foreach(_.terminate())
         wake.dispose()
       },
-      trackPicker(song, modes, () => restart(true)),
-      transport(song, listening, paused, () => togglePause(), m => { listening.set(m); paused.set(false); restart(true) }, () => setLoopStartHere(), () => setLoopEndHere(), t => seekTo(t.toDouble)),
-      div(
-        marginTop := "12px",
-        display.flex,
-        flexWrap.wrap,
-        alignItems.center,
-        columnGap := "16px",
-        rowGap := "8px",
-        label(
-          "Tempo: ",
-          slider(SessionParams.MinBpm, SessionParams.MaxBpm, bpm.signal, v => bpm.set(v)),
-          " ",
-          child.text <-- bpm.signal.map(b => s"$b bpm")
-        ),
-        label(
-          input(
-            tpe := "checkbox",
-            checked <-- easy.signal,
-            inContext { el =>
-              onChange.mapToChecked --> { e =>
-                el.ref.blur() // a focused checkbox would swallow Space
-                easy.set(e)
-                practice = practice.copy(easy = e)
-              }
-            }
-          ),
-          " Easy: one note of a chord is enough"
-        ),
-        Option.when(hasFingers)(
-          label(
-            input(
-              tpe := "checkbox",
-              checked <-- fingers.signal,
-              inContext { el =>
-                onChange.mapToChecked --> { v =>
-                  el.ref.blur()
-                  fingers.set(v)
-                }
-              }
-            ),
-            " Fingering",
-            title := "The finger numbers the score carries, drawn on the notes"
-          )
-        ).toList,
-        button(
-          tpe := "button",
-          "Restart",
-          onClick --> { _ => restart(true) }
-        ),
-        label(
-          "Zoom: ",
-          slider(SessionParams.MinZoom, SessionParams.MaxZoom, zoom.signal, v => zoom.set(v))
-        ),
-        label(
-          "Effects: ",
-          select(
-            inContext { el =>
-              onChange.mapToValue --> { v =>
-                el.ref.blur()
-                theme.set(EffectTheme.parse(Some(v), reducedMotion))
-              }
-            },
-            EffectTheme.values.toSeq.map(t => option(value := t.toString, t.toString)),
-            value <-- theme.signal.map(_.toString)
-          )
-        ),
-        label(
-          "Strength: ",
-          select(
-            inContext { el =>
-              onChange.mapToValue --> { v =>
-                el.ref.blur()
-                intensity.set(EffectIntensity.parse(Some(v)))
-              }
-            },
-            EffectIntensity.values.toSeq.map(i => option(value := i.toString, i.toString)),
-            value <-- intensity.signal.map(_.toString)
-          )
-        ),
-        label(
-          "Loop start: ",
-          select(
-            inContext { el =>
-              onChange.mapToValue --> { v =>
-                el.ref.blur()
-                loopStart.set(if (v == LoopStart.WaitForKey.toString) LoopStart.WaitForKey else LoopStart.Auto)
-              }
-            },
-            option(value := LoopStart.Auto.toString, "Right away"),
-            option(value := LoopStart.WaitForKey.toString, "Wait for a key"),
-            value <-- loopStart.signal.map(_.toString)
-          )
-        ),
-        split.toList.map { ctl =>
-          label(
-            "Hands: ",
-            select(
-              option(value := "", "One track"),
-              (HandSplit.Middle - 12 to HandSplit.Middle + 12).map(p => option(value := p.toString, s"Split at ${NoteNames.name(p, NoteLanguage.English)}")),
-              value := ctl.at.fold("")(_.toString),
-              inContext { el =>
-                onChange.mapToValue --> { v =>
-                  el.ref.blur()
-                  // The song is rebuilt with its new tracks and reads its settings again, so they are written first.
-                  val next = snapshot().copy(modes = defaults.modes, split = v.toIntOption)
-                  writeUrl(next)
-                  store.foreach(_.save(savedText(next)))
-                  ctl.change(v.toIntOption)
-                }
-              }
-            )
-          )
-        },
-        button(
-          tpe := "button",
-          "Reset to defaults",
-          onClick --> { _ => resetToDefaults() }
-        ),
-        button(
-          tpe := "button",
-          child.text <-- shortcutsOpen.signal.map(o => if (o) "Hide piano shortcuts" else "Piano shortcuts"),
-          onClick --> { _ => shortcutsOpen.update(!_) }
-        ),
-        button(
-          tpe := "button",
-          child.text <-- recording.signal.map(r => if (r) "Stop recording" else "Record"),
-          title := "Record what you play on the piano (A7+B7+C8 starts and stops it)",
-          onClick --> { _ => toggleRecording() }
-        ),
-        store.filter(_.folderOffered).toList.map { st =>
-          button(
-            tpe := "button",
-            child.text <-- st.folderWritable.signal.map(w => if (w) "Settings saved in the folder" else "Save settings in the folder"),
-            disabled <-- st.folderWritable.signal,
-            onClick --> { _ => st.enableFolder(savedText(snapshot())) }
-          )
-        }
-      ),
-      child.maybe <-- shortcutsOpen.signal.map(open => Option.when(open)(shortcutsPanel(controlKeys))),
-      child.maybe <-- takes.signal.map(t => Option.when(t.nonEmpty)(takesPanel(takes.signal, replayNumber.signal, recording.signal, toggleReplay))),
-      loopEditor(song, loop, bpm, applyLoop, stepLoop),
+      PracticeControls.trackChips(controls),
+      SingleBarShell(controls, sound, midi, settingsOpen),
       p(
+        cls := "status",
         role := "status",
+        title := "Where you are in the song, which pass this is, and what the app is doing.",
         child.text <-- position.signal.distinct,
-        span(marginLeft := "16px", child.text <-- pass.signal.map(n => s"Pass $n")),
+        span(child.text <-- pass.signal.map(n => s"Pass $n")),
         span(
-          marginLeft := "16px",
           child.text <-- progress.signal.combineWith(listening.signal).map { case (done, total, l) =>
             if (l) "Listening" else if (total == 0) "Nothing to practise" else s"Chord $done / $total"
           }
         ),
-        span(marginLeft := "16px", fontWeight := "bold", child.text <-- paused.signal.map(p => if (p) "Paused, press Space to play" else "")),
-        span(marginLeft := "16px", fontWeight := "bold", color := "#2f80ed", child.text <-- notice.signal),
-        span(marginLeft := "16px", fontWeight := "bold", child.text <-- holding.signal.map(h => if (h) "Play any key to start" else "")),
-        span(marginLeft := "16px", color := "#666", child.text <-- wake.awake.map(a => if (a) "Screen kept awake" else ""))
+        span(fontWeight := "bold", child.text <-- paused.signal.map(p => if (p) "Paused, press Space to play" else "")),
+        span(fontWeight := "bold", color := "#2f80ed", child.text <-- notice.signal),
+        span(fontWeight := "bold", child.text <-- holding.signal.map(h => if (h) "Play any key to start" else "")),
+        span(color := "#666", child.text <-- wake.awake.map(a => if (a) "Screen kept awake" else "")),
+        SoundControls.hint(sound),
+        span(
+          cls := "hint",
+          title := "Drag on the timeline strip to draw a loop. Hold Shift to snap to beats instead of bars.",
+          "Drag on the strip to loop (Shift: by beat) \u00B7 ",
+          span(title := "Left and right arrow keys move one beat, Shift moves one bar.", "\u2190 \u2192 seek a beat, Shift a bar")
+        )
       ),
       strip.element,
-      SoundControls(synth),
-      MidiControls(midi, keyboardFallback = false),
       div(
         textAlign := "center",
         margin := "4px 0",
@@ -813,218 +727,4 @@ object PracticeApp {
       canvas
     )
   }
-
-  private def slider(min: Int, max: Int, current: Signal[Int], set: Int => Unit): HtmlElement =
-    input(
-      tpe := "range",
-      minAttr := min.toString,
-      maxAttr := max.toString,
-      value <-- current.map(_.toString),
-      inContext { el =>
-        onInput --> { _ => el.ref.value.toIntOption.foreach(set) }
-      }
-    )
-
-  /** Play or pause, listen or practise, jump to a position, and mark the loop ends at the paused position. */
-  private def transport(
-      song: Song,
-      listening: Var[Boolean],
-      paused: Var[Boolean],
-      toggle: () => Unit,
-      setListening: Boolean => Unit,
-      loopStartHere: () => Unit,
-      loopEndHere: () => Unit,
-      goTo: Int => Unit
-  ): HtmlElement = {
-    val target = input(tpe := "text", size := 5, maxLength := 7)
-    div(
-      marginTop := "12px",
-      button(tpe := "button", child.text <-- paused.signal.map(p => if (p) "Play (Space)" else "Pause (Space)"), onClick --> { _ => toggle() }),
-      span(marginLeft := "8px", color := "#666", "◀ ▶ seek a beat, Shift a bar"),
-      label(
-        marginLeft := "16px",
-        "Mode: ",
-        select(
-          inContext { el =>
-            onChange.mapToValue --> { v =>
-              el.ref.blur()
-              setListening(v == "listen")
-            }
-          },
-          option(value := "listen", "Listen (plays itself)"),
-          option(value := "practise", "Practise (waits for you)"),
-          value <-- listening.signal.map(l => if (l) "listen" else "practise")
-        )
-      ),
-      form(
-        display.inlineBlock,
-        marginLeft := "16px",
-        onSubmit.preventDefault --> { _ =>
-          Bars.parse(target.ref.value, song).foreach(goTo)
-        },
-        label("Go to bar.beat "),
-        target,
-        button(tpe := "submit", marginLeft := "4px", "Go")
-      ),
-      button(tpe := "button", marginLeft := "16px", "Set loop start here", disabled <-- paused.signal.map(!_), onClick --> { _ => loopStartHere() }),
-      button(tpe := "button", marginLeft := "4px", "Set loop end here", disabled <-- paused.signal.map(!_), onClick --> { _ => loopEndHere() })
-    )
-  }
-
-  /** From and to as bar.beat, with the times they fall at; a form so that Enter applies them. */
-  /** The piano gestures with a picture each, and the few keys of the computer keyboard. */
-  private def shortcutsPanel(available: Boolean): HtmlElement =
-    div(
-      marginTop := "8px",
-      padding := "8px 12px",
-      border := "1px solid #bbb",
-      borderRadius := "6px",
-      p(
-        marginTop := "0",
-        "Press these keys together on the piano: the first five are its lowest keys (on an 88-key piano, A0 is the leftmost) and Record uses its top ones. ",
-        "Hold them for a moment, because the app waits to see which keys you mean. They never sound and are not judged."
-      ),
-      if (available) emptyNode else p(fontWeight := "bold", "This song uses those keys, so the shortcuts are off for it."),
-      div(
-        display.flex,
-        flexWrap.wrap,
-        styleProp("gap") := "16px",
-        Gesture.values.toSeq.map { g =>
-          div(
-            width := "160px",
-            div(onMountCallback(ctx => ctx.thisNode.ref.innerHTML = ControlKeys.diagram(g))),
-            strong(ControlKeys.title(g)),
-            div(color := "#555", ControlKeys.describe(g))
-          )
-        }
-      ),
-      p(color := "#555", "On the computer: Space plays and pauses, the arrow keys seek a beat (Shift: a bar), Home goes to the loop start.")
-    )
-
-  /** The last recordings, newest first: length, listen, and the file to keep. */
-  private def takesPanel(takes: Signal[Vector[TakeEntry]], playing: Signal[Option[Int]], recording: Signal[Boolean], toggle: TakeEntry => Unit): HtmlElement =
-    div(
-      cls := "takes",
-      marginTop := "8px",
-      display.flex,
-      flexWrap.wrap,
-      alignItems.center,
-      styleProp("gap") := "8px 20px",
-      strong("Takes"),
-      children <-- takes.map(_.reverse).split(_.number) { (number, e, _) =>
-        span(
-          s"Take $number, ${Take.formatLength(e.take.lengthMs)} ",
-          button(
-            tpe := "button",
-            marginLeft := "4px",
-            child.text <-- playing.map(p => if (p.contains(number)) "Stop" else "Play"),
-            disabled <-- recording,
-            onClick --> { _ => toggle(e) }
-          ),
-          a(marginLeft := "8px", href := e.url, download := e.name, "Download")
-        )
-      },
-      span(color := "#666", s"The last ${Take.Kept} stay until you leave the page.")
-    )
-
-  /** A pair of buttons that move one end of the loop by a bar. */
-  private def nudge(end: String, by: Int => Unit): Modifier[HtmlElement] =
-    Seq(
-      button(tpe := "button", marginLeft := "4px", title := s"Move the loop $end one bar earlier", "-1 bar", onClick --> { _ => by(-1) }),
-      button(tpe := "button", marginLeft := "2px", title := s"Move the loop $end one bar later", "+1 bar", onClick --> { _ => by(1) })
-    )
-
-  private def loopEditor(song: Song, loop: Var[LoopRange], bpm: Var[Int], apply: LoopRange => Unit, step: Int => Unit): HtmlElement = {
-    def field(text: Signal[String]): Input =
-      input(tpe := "text", size := 5, maxLength := 7, value <-- text)
-    val from = field(loop.signal.map(r => Bars.format(r.start, song)))
-    val to = field(loop.signal.map(r => Bars.format(r.end, song)))
-    def commit(): Unit =
-      (Bars.parse(from.ref.value, song), Bars.parse(to.ref.value, song)) match {
-        case (Some(a), Some(b)) =>
-          val r = LoopRange.clamp(math.min(a, b), math.max(a, b), song)
-          if (r != loop.now()) apply(r) else loop.set(r)
-        case _ => loop.set(loop.now()) // not a position: put the previous text back
-      }
-    def time(tick: LoopRange => Int): Signal[String] =
-      loop.signal.combineWith(bpm.signal).map((r, b) => Bars.formatTime(tick(r).toDouble, song, b))
-    form(
-      marginTop := "12px",
-      onSubmit.preventDefault --> { _ => commit() },
-      label("Loop from bar.beat "),
-      from.amend(onBlur --> { _ => commit() }),
-      nudge("start", bars => apply(LoopRange.nudgeStart(loop.now(), bars, song))),
-      span(color := "#666", " (", child.text <-- time(_.start), ")"),
-      label(marginLeft := "12px", "to "),
-      to.amend(onBlur --> { _ => commit() }),
-      nudge("end", bars => apply(LoopRange.nudgeEnd(loop.now(), bars, song))),
-      span(color := "#666", " (", child.text <-- time(_.end), ")"),
-      strong(marginLeft := "12px", child.text <-- loop.signal.map(r => Bars.describe(r.start, r.end, song).capitalize)),
-      button(tpe := "button", marginLeft := "12px", s"First ${LoopRange.OpeningBars} bars", onClick --> { _ => apply(LoopRange.opening(song)) }),
-      button(tpe := "button", marginLeft := "4px", "Full track", onClick --> { _ => apply(LoopRange.full(song)) }),
-      button(
-        tpe := "button",
-        marginLeft := "8px",
-        "◀ Previous",
-        disabled <-- loop.signal.map(r => LoopRange.neighbour(r, -1, song).isEmpty),
-        onClick --> { _ => step(-1) }
-      ),
-      button(
-        tpe := "button",
-        marginLeft := "4px",
-        "Next ▶",
-        disabled <-- loop.signal.map(r => LoopRange.neighbour(r, 1, song).isEmpty),
-        onClick --> { _ => step(1) }
-      ),
-      button(
-        tpe := "button",
-        marginLeft := "4px",
-        "Half",
-        disabled <-- loop.signal.map(r => LoopRange.half(r, song).isEmpty),
-        onClick --> { _ => LoopRange.half(loop.now(), song).foreach(apply) }
-      ),
-      button(
-        tpe := "button",
-        marginLeft := "4px",
-        "Double",
-        disabled <-- loop.signal.map(r => LoopRange.doubled(r, song).isEmpty),
-        onClick --> { _ => LoopRange.doubled(loop.now(), song).foreach(apply) }
-      ),
-      // Two text fields only submit on Enter when the form has a submit button.
-      button(tpe := "submit", marginLeft := "12px", "Set"),
-      span(marginLeft := "12px", color := "#666", "or drag on the strip below (Shift: by beat)")
-    )
-  }
-
-  private def trackPicker(song: Song, modes: Var[Map[Int, TrackMode]], restart: () => Unit): HtmlElement =
-    div(
-      song.tracks.map { t =>
-        label(
-          marginRight := "20px",
-          span(
-            display.inlineBlock,
-            width := "12px",
-            height := "12px",
-            marginRight := "6px",
-            backgroundColor := PracticeCanvas.color(t.index)
-          ),
-          s"${t.name} (${t.notes.size} notes) ",
-          select(
-            inContext { el =>
-              onChange.mapToValue --> { v =>
-                el.ref.blur()
-                Try(TrackMode.valueOf(v)).foreach { m =>
-                  modes.update(_.updated(t.index, m))
-                  restart()
-                }
-              }
-            },
-            option(value := TrackMode.Practice.toString, "I play it"),
-            option(value := TrackMode.Auto.toString, "Plays itself"),
-            option(value := TrackMode.Hidden.toString, "Hidden"),
-            value <-- modes.signal.map(_(t.index).toString)
-          )
-        )
-      }
-    )
 }

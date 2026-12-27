@@ -21,6 +21,45 @@
       nav .source { margin-left: auto; display: flex; align-items: center; }
       nav .title + .source { margin-left: 0; }
       nav .source svg { width: 20px; height: 20px; fill: currentColor; }
+      .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; min-height: 34px; padding-top: 2px; }
+      .chip { display: flex; align-items: center; gap: 7px; }
+      .chip .sw { width: 12px; height: 12px; border-radius: 3px; }
+      .chip small { color: #777; }
+      .pshell { position: relative; }
+      .pbar { display: flex; align-items: center; gap: 6px; height: 42px; background: #f5f6f8; border: 1px solid #e1e3e8; border-radius: 6px; padding: 0 8px; white-space: nowrap; font-size: 13px; }
+      .pbar label { color: #555; display: flex; align-items: center; gap: 4px; }
+      .pbar .tempo { display: inline-flex; align-items: center; gap: 6px; }
+      .pbar .sep { width: 1px; height: 22px; background: #d5d7dc; margin: 0 2px; }
+      .pbar .right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+      .pbar input[type=range] { width: 80px; margin: 0; accent-color: #2f80ed; }
+      .bpm { display: inline-block; min-width: 52px; }
+      .grp { display: inline-flex; align-items: center; gap: 4px; }
+      .pbar .grp { gap: 0; }
+      .pbar .grp button { border-radius: 0; margin-left: -1px; }
+      .pbar .grp button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+      .pbar .grp button:last-child { border-radius: 0 4px 4px 0; }
+      .chips select, .pbar button, .pbar select, .ppop button, .ppop select, .ppop input[type=text] { font: inherit; font-size: 13px; height: 28px; border: 1px solid #bbb; border-radius: 4px; background: #f6f6f6; color: #222; padding: 0 9px; }
+      .chips select, .pbar select, .ppop select { background: #fff; padding: 0 4px; }
+      .ppop input[type=text] { background: #fff; width: 46px; padding: 0 6px; }
+      .pbar button:disabled, .ppop button:disabled { color: #aaa; }
+      .pbar button.pri { background: #2f80ed; border-color: #2f80ed; color: #fff; font-weight: bold; padding: 0 14px; min-width: 76px; }
+      .pbar .gear { width: 32px; padding: 0; font-size: 17px; }
+      .pbar .gear.on { background: #2f80ed; color: #fff; border-color: #2f80ed; }
+      .midi-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+      .status { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: center; min-height: 26px; margin: 0; color: #444; font-size: 13px; }
+      .status .hint { margin-left: auto; color: #777; }
+      .ppop { display: none; position: absolute; right: 0; top: calc(100% + 6px); width: 700px; max-width: 100%; max-height: calc(100vh - 140px); overflow-y: auto; box-sizing: border-box; background: #fff; border: 1px solid #ccc; border-radius: 8px; box-shadow: 0 8px 28px rgba(0, 0, 0, .28); z-index: 5; padding: 6px 16px 10px; font-size: 13px; }
+      .ppop .sec { display: grid; grid-template-columns: 104px 1fr; gap: 6px 12px; padding: 9px 0; border-bottom: 1px solid #eee; }
+      .ppop .sec:last-child { border-bottom: 0; }
+      .ppop .sec h3 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #2f80ed; }
+      .ppop .sec h3 span { display: block; text-transform: none; letter-spacing: 0; font-weight: normal; color: #888; font-size: 11px; margin-top: 2px; }
+      .rows { display: flex; flex-direction: column; gap: 7px; }
+      .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 28px; margin: 0; }
+      .row label { display: flex; align-items: center; gap: 5px; }
+      .cap { color: #777; font-size: 12px; }
+      .row > .cap.below { flex-basis: 100%; margin-top: -4px; }
+      .pbar .lbl { color: #555; margin-right: 4px; }
+      .credit { font-size: 11px; }
     </style>
   </head>
   <body>
