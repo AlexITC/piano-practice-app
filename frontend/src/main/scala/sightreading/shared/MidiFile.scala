@@ -1,7 +1,7 @@
 package sightreading.shared
 
 /** One note of a song, in ticks. `track` indexes [[Song.tracks]]. */
-final case class SongNote(pitch: Int, start: Int, end: Int, track: Int)
+final case class SongNote(pitch: Int, start: Int, end: Int, track: Int, finger: Option[Int] = None)
 
 /** A hand or voice: one MIDI track, or one channel of a track that mixes several. */
 final case class SongTrack(index: Int, name: String, notes: Vector[SongNote])

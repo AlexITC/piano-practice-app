@@ -88,7 +88,7 @@ object MusicXml {
                       staffNotes(staff) = notes.updated(o.index, notes(o.index).copy(end = start + duration))
                       o.index
                     case None =>
-                      staffNotes(staff) = notes :+ SongNote(p, start, start + duration, 0)
+                      staffNotes(staff) = notes :+ SongNote(p, start, start + duration, 0, fingerOf(e))
                       total += 1
                       if (total > MidiFile.MaxNotes) throw new Malformed(s"Too many notes (limit ${MidiFile.MaxNotes})")
                       notes.size
@@ -120,10 +120,14 @@ object MusicXml {
     // A pickup measure is shorter than a bar: leave the missing part empty so that the bar lines fall where the score has them.
     val shift = meta.pickup.filter(l => l > 0 && l < beatsPerBar * beatTicks).fold(0)(beatsPerBar * beatTicks - _)
     val songTracks = named.zipWithIndex.map { case ((name, notes), i) =>
-      SongTrack(i, if (name.isEmpty) s"Track ${i + 1}" else name, notes.map(n => SongNote(n.pitch, n.start + shift, n.end + shift, i)).sortBy(n => (n.start, n.pitch)))
+      SongTrack(i, if (name.isEmpty) s"Track ${i + 1}" else name, notes.map(n => n.copy(start = n.start + shift, end = n.end + shift, track = i)).sortBy(n => (n.start, n.pitch)))
     }
     Song(ppq, songTracks, meta.bpm.getOrElse(DefaultBpm).max(MinBpm).min(MaxBpm), beatsPerBar, math.max(beatTicks, 1))
   }
+
+  /** The finger a note is marked with: the first digit 1 to 5 of its fingering (so "3-1" and substitutions give the first). */
+  private def fingerOf(note: XmlNode): Option[Int] =
+    note.child("notations").flatMap(_.child("technical")).flatMap(_.child("fingering")).flatMap(_.text.find(c => c >= '1' && c <= '5')).map(_ - '0')
 
   private final class Meta {
     var bpm = Option.empty[Int]

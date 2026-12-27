@@ -32,6 +32,10 @@ object PracticeCanvas {
     f"#${part(r, r2)}%02x${part(g, g2)}%02x${part(b, b2)}%02x"
   }
 
+  // A finger number is drawn only on a note with room for it.
+  private val FingerMinHeight = 16.0
+  private val FingerMinWidth = 11.0
+
   private val keys = KeyboardLayout.keys(Range)
   private val keyByPitch = keys.map(k => k.pitch -> k).toMap
   private val whiteCount = KeyboardLayout.whiteCount(Range)
@@ -48,7 +52,8 @@ object PracticeCanvas {
       wrong: Set[Int],
       waitingFor: Set[Int],
       theme: EffectTheme,
-      repeats: Repeats
+      repeats: Repeats,
+      fingers: Boolean
   )
 
   /** `underNotes` paints the tall effects after the lane background but before the notes, so they never hide a note. */
@@ -117,6 +122,17 @@ object PracticeCanvas {
             // The bright edge is where the key is struck.
             ctx.fillStyle = "rgba(255,255,255,0.85)"
             ctx.fillRect(left, bottom - NoteGapPx - math.min(2.0, height), noteWidth, math.min(2.0, height))
+            if (f.fingers && height >= FingerMinHeight && noteWidth >= FingerMinWidth) n.finger.foreach { finger =>
+              ctx.shadowBlur = 0
+              ctx.font = "bold 12px sans-serif"
+              ctx.textAlign = "center"
+              ctx.lineWidth = 3
+              ctx.strokeStyle = "#15171c"
+              ctx.fillStyle = "#ffffff"
+              val ty = bottom - NoteGapPx - 6
+              ctx.strokeText(finger.toString, left + noteWidth / 2, ty)
+              ctx.fillText(finger.toString, left + noteWidth / 2, ty)
+            }
           }
         }
       }

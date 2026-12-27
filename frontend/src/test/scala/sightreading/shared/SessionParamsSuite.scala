@@ -53,4 +53,11 @@ class SessionParamsSuite extends munit.FunSuite {
     assertEquals(SessionParams.splitOf(Map("split" -> "500")), None)
     assertEquals(SessionParams.splitOf(Map.empty), None)
   }
+
+  test("fingering is shown unless the link says 0") {
+    val d = SessionParams.defaults(Song(480, Vector(SongTrack(0, "t", notes)), 100, 4, 480), reducedMotion = false)
+    assert(d.fingers)
+    assert(!SessionParams.decode(Map("fingers" -> "0"), d, Song(480, Vector(SongTrack(0, "t", notes)), 100, 4, 480)).fingers)
+    assertEquals(SessionParams.encode(d.copy(fingers = false), d, Song(480, Vector(SongTrack(0, "t", notes)), 100, 4, 480)), Vector("fingers" -> "0"))
+  }
 }
