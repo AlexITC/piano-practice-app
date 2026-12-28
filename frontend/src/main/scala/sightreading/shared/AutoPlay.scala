@@ -33,6 +33,10 @@ object WakeLockPolicy {
 
   def shouldHold(lastKeyMs: Option[Double], nowMs: Double): Boolean =
     lastKeyMs.exists(nowMs - _ < TimeoutMs)
+
+  /** Back on a visible tab without the lock (the browser dropped it or refused it while hidden) and the lease still runs. */
+  def shouldReacquire(lastKeyMs: Option[Double], nowMs: Double, holding: Boolean, visible: Boolean): Boolean =
+    visible && !holding && shouldHold(lastKeyMs, nowMs)
 }
 
 final case class LibraryItem(title: String, midi: String, cover: Option[String])

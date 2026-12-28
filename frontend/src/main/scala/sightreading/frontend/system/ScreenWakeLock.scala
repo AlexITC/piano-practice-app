@@ -11,8 +11,9 @@ import sightreading.shared.WakeLockPolicy
 
 /**
  * Keeps the screen awake while the learner plays: every key press renews the lease, and [[tick]] drops it once
- * [[WakeLockPolicy]] says the learner stopped. The browser also drops it when the tab is hidden; the next key
- * press takes it again.
+ * [[WakeLockPolicy]] says the learner stopped. The browser also drops it when the tab is hidden (the `release`
+ * event clears our state) and refuses a request made while hidden, so keys played meanwhile leave us without a
+ * lock; coming back to the tab asks again if the lease is still running.
  */
 final class ScreenWakeLock {
 
@@ -36,8 +37,16 @@ final class ScreenWakeLock {
   def tick(nowMs: Double): Unit =
     if (sentinel.isDefined && !WakeLockPolicy.shouldHold(lastKey, nowMs)) release()
 
+  private val onVisibility: js.Function1[dom.Event, Unit] = { _ =>
+    val visible = dom.document.visibilityState == "visible"
+    if (isSupported && !disposed && !requesting &&
+        WakeLockPolicy.shouldReacquire(lastKey, dom.window.performance.now(), sentinel.isDefined, visible)) acquire()
+  }
+  dom.document.addEventListener("visibilitychange", onVisibility)
+
   def dispose(): Unit = {
     disposed = true
+    dom.document.removeEventListener("visibilitychange", onVisibility)
     release()
   }
 
