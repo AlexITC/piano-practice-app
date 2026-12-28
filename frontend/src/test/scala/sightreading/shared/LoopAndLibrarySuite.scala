@@ -48,18 +48,23 @@ class LoopAndLibrarySuite extends munit.FunSuite {
     assertEquals(AutoPlay.starts(notes, 160, 50), Nil)
   }
 
-  test("wake lock is held for a minute after the last key") {
-    assert(!WakeLockPolicy.shouldHold(None, 5.0))
-    assert(WakeLockPolicy.shouldHold(Some(1000.0), 60999.0))
-    assert(!WakeLockPolicy.shouldHold(Some(1000.0), 61000.0))
+  test("wake lock is held while playing, and for a minute after the last key") {
+    assert(!WakeLockPolicy.shouldHold(None, 5.0, playing = false))
+    assert(WakeLockPolicy.shouldHold(Some(1000.0), 60999.0, playing = false))
+    assert(!WakeLockPolicy.shouldHold(Some(1000.0), 61000.0, playing = false))
+    assert(WakeLockPolicy.shouldHold(None, 5.0, playing = true))
+    assert(WakeLockPolicy.shouldHold(Some(1000.0), 900000.0, playing = true))
   }
 
-  test("wake lock is asked again on return to a visible tab only while the lease runs") {
-    assert(WakeLockPolicy.shouldReacquire(Some(1000.0), 30000.0, holding = false, visible = true))
-    assert(!WakeLockPolicy.shouldReacquire(Some(1000.0), 30000.0, holding = true, visible = true))
-    assert(!WakeLockPolicy.shouldReacquire(Some(1000.0), 30000.0, holding = false, visible = false))
-    assert(!WakeLockPolicy.shouldReacquire(Some(1000.0), 61000.0, holding = false, visible = true))
-    assert(!WakeLockPolicy.shouldReacquire(None, 5.0, holding = false, visible = true))
+  test("wake lock is asked again on return to a visible tab only while something holds it") {
+    assert(WakeLockPolicy.shouldReacquire(Some(1000.0), 30000.0, playing = false, holding = false, visible = true))
+    assert(!WakeLockPolicy.shouldReacquire(Some(1000.0), 30000.0, playing = false, holding = true, visible = true))
+    assert(!WakeLockPolicy.shouldReacquire(Some(1000.0), 30000.0, playing = false, holding = false, visible = false))
+    assert(!WakeLockPolicy.shouldReacquire(Some(1000.0), 61000.0, playing = false, holding = false, visible = true))
+    assert(!WakeLockPolicy.shouldReacquire(None, 5.0, playing = false, holding = false, visible = true))
+    assert(WakeLockPolicy.shouldReacquire(None, 5.0, playing = true, holding = false, visible = true))
+    assert(!WakeLockPolicy.shouldReacquire(None, 5.0, playing = true, holding = true, visible = true))
+    assert(!WakeLockPolicy.shouldReacquire(None, 5.0, playing = true, holding = false, visible = false))
   }
 
   test("library pairs a cover with the same name, in any extension case") {

@@ -108,7 +108,7 @@ object PracticeCanvas {
         val top = y(n.end.toDouble)
         val bottom = y(n.start.toDouble)
         if (bottom > 0 && top < f.laneHeight) {
-          ctx.globalAlpha = if (n.ornament) 0.5 else 1.0 // ornament notes are not asked for
+          ctx.globalAlpha = if (n.optional) 0.5 else 1.0 // optional notes are not asked for
           keyByPitch.get(n.pitch).foreach { k =>
             val inset = if (k.isBlack) 0.5 else 1.5
             // A gap below every note keeps repeated notes of one pitch apart, even when they are only a few pixels tall.

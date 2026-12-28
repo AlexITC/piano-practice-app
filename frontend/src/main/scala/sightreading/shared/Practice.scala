@@ -46,12 +46,12 @@ object Practice {
 
   /**
    * Notes starting within a thirty-second of each other count as one chord (hands rarely line up exactly); at a coarse tick rate (MusicXML with small divisions) only identical starts do.
-   * A note an ornament moved counts at its written start, so a rolled chord stays one step, and ornament notes are never steps.
+   * A note an ornament moved counts at its written start, so a rolled chord stays one step, and optional notes are never steps.
    */
   def chords(notes: Seq[SongNote], ppq: Int): Vector[Chord] = {
     val tolerance = ppq / 32
     def at(n: SongNote): Int = n.written.fold(n.start)(_._1)
-    val sorted = notes.filterNot(_.ornament).sortBy(at).toVector
+    val sorted = notes.filterNot(_.optional).sortBy(at).toVector
     sorted.foldLeft(Vector.empty[Chord]) { (acc, n) =>
       acc.lastOption match {
         case Some(c) if at(n) - c.tick <= tolerance =>

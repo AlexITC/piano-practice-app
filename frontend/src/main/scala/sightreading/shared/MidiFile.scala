@@ -2,11 +2,11 @@ package sightreading.shared
 
 /**
  * One note of a song, in ticks. `track` indexes [[Song.tracks]]. `grace` marks an ornament note (MusicXML grace notes).
- * `ornament` marks a note an ornament (trill, mordent, turn) is played as: it falls and sounds but is never a step of
- * the wait mode. `written` is the start and end the score has for a note an ornament changed (the main note of a
+ * `ornament` marks a note an ornament (trill, mordent, turn) is played as. `optional` marks a note that falls and sounds
+ * but is never a step of the wait mode ([[Song.withExtras]] sets it on shown-only grace notes and ornament notes). `written` is the start and end the score has for a note an ornament changed (the main note of a
  * trill, a note of a rolled chord); a rolled chord's notes share that start, which keeps them one step.
  */
-final case class SongNote(pitch: Int, start: Int, end: Int, track: Int, finger: Option[Int] = None, grace: Boolean = false, ornament: Boolean = false, written: Option[(Int, Int)] = None)
+final case class SongNote(pitch: Int, start: Int, end: Int, track: Int, finger: Option[Int] = None, grace: Boolean = false, ornament: Boolean = false, written: Option[(Int, Int)] = None, optional: Boolean = false)
 
 /** A hand or voice: one MIDI track, or one channel of a track that mixes several. */
 final case class SongTrack(index: Int, name: String, notes: Vector[SongNote])
@@ -44,6 +44,25 @@ final case class Song(
   /** The song as written: no ornament notes, and the notes an ornament changed back to their written times. */
   def withoutOrnaments: Song =
     copy(tracks = tracks.map(t => t.copy(notes = t.notes.filterNot(_.ornament).map(n => n.written.fold(n)((s, e) => n.copy(start = s, end = e, written = None))).sortBy(n => (n.start, n.pitch)))))
+
+  /**
+   * The song with its grace notes and ornaments as chosen: required ones stay as read, shown-only ones become `optional`
+   * (they fall and sound but wait mode never asks for them), hidden ones are left out.
+   */
+  def withExtras(graces: ExtraNotes, ornaments: ExtraNotes): Song = {
+    def optionalWhere(song: Song, extra: SongNote => Boolean): Song =
+      song.copy(tracks = song.tracks.map(t => t.copy(notes = t.notes.map(n => if (extra(n)) n.copy(optional = true) else n))))
+    val graced = graces match {
+      case ExtraNotes.Required  => this
+      case ExtraNotes.ShownOnly => optionalWhere(this, _.grace)
+      case ExtraNotes.Hidden    => withoutGraces
+    }
+    ornaments match {
+      case ExtraNotes.Required  => graced
+      case ExtraNotes.ShownOnly => optionalWhere(graced, _.ornament)
+      case ExtraNotes.Hidden    => graced.withoutOrnaments
+    }
+  }
 
   /** The end of the last note, rounded up to a whole bar. */
   def lengthTicks: Int = {

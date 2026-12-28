@@ -5,6 +5,19 @@ enum LoopStart {
   case Auto, WaitForKey
 }
 
+/** What a song's extra notes (grace notes, ornaments) do: wait mode asks for them, they only fall and sound, or they are left out. */
+enum ExtraNotes(val param: String) {
+  case Required extends ExtraNotes("req")
+  case ShownOnly extends ExtraNotes("show")
+  case Hidden extends ExtraNotes("0")
+}
+
+object ExtraNotes {
+
+  /** `0`, `show` or `req`; `1` and anything else mean the default (`1` is what links wrote when it was a checkbox). */
+  def parse(value: Option[String], default: ExtraNotes): ExtraNotes = value.flatMap(v => values.find(_.param == v)).getOrElse(default)
+}
+
 /** Everything on the practice page the learner can set; this is what the URL carries. */
 final case class SessionState(
     speed: Int,
@@ -18,14 +31,14 @@ final case class SessionState(
     split: Option[Int] = None,
     fingers: Boolean = true,
     output: SoundOutput = SoundOutput.Speakers,
-    graces: Boolean = true,
-    ornaments: Boolean = true
+    graces: ExtraNotes = ExtraNotes.Required,
+    ornaments: ExtraNotes = ExtraNotes.ShownOnly
 )
 
 /**
  * The practice page's settings as query parameters: `speed` (percent of the written tempo; links and saved settings from
  * when this was a `bpm` still work, see [[speedFromBpm]]), `zoom`, `from` and `to` (bar.beat), `tracks` (one of
- * p, a, h per track for practise, plays itself, hidden), `fx`, `level` (effect intensity), `start` (`wait`), `easy` (`1`) and `split` (a pitch: the song's only track is split into hands there) and `fingers` (`0` hides the fingering a score carries) and `grace` (`0` leaves out the grace notes a score carries) and `ornaments` (`0` plays trills, mordents, turns and rolled chords as written) and `out` (where the song's own sound goes: `midi`, `both` or `none`; speakers by default). Only what differs from the defaults is written,
+ * p, a, h per track for practise, plays itself, hidden), `fx`, `level` (effect intensity), `start` (`wait`), `easy` (`1`) and `split` (a pitch: the song's only track is split into hands there) and `fingers` (`0` hides the fingering a score carries) and `grace` and `ornaments` (what to do with the grace notes and the ornament notes (trills, mordents, turns, rolled chords) a score carries: `0` leaves them out, `show` lets them fall and sound without wait mode asking for them, `req` asks for them; the default is `req` for grace notes and `show` for ornaments, and `1` means the default) and `out` (where the song's own sound goes: `midi`, `both` or `none`; speakers by default). Only what differs from the defaults is written,
  * and anything invalid in a link falls back to its default. Pure.
  */
 object SessionParams {
@@ -40,6 +53,8 @@ object SessionParams {
   val MinZoom = 40
   val MaxZoom = 300
   val DefaultZoom = 120
+  val DefaultGraces: ExtraNotes = ExtraNotes.Required
+  val DefaultOrnaments: ExtraNotes = ExtraNotes.ShownOnly
 
   val Keys: Vector[String] = Vector("speed", "bpm", "zoom", "from", "to", "tracks", "fx", "level", "start", "easy", "split", "fingers", "out", "grace", "ornaments")
 
@@ -56,7 +71,9 @@ object SessionParams {
       EffectTheme.parse(None, reducedMotion),
       EffectIntensity.Medium,
       LoopStart.Auto,
-      false
+      false,
+      graces = DefaultGraces,
+      ornaments = DefaultOrnaments
     )
 
   def encode(state: SessionState, defaults: SessionState, song: Song): Vector[(String, String)] =
@@ -74,8 +91,8 @@ object SessionParams {
         Option.when(state.split != defaults.split)("split" -> state.split.fold("")(_.toString)).filter(_._2.nonEmpty),
         Option.when(state.fingers != defaults.fingers)("fingers" -> (if (state.fingers) "1" else "0")),
         Option.when(state.output != defaults.output)("out" -> state.output.param),
-        Option.when(state.graces != defaults.graces)("grace" -> (if (state.graces) "1" else "0")),
-        Option.when(state.ornaments != defaults.ornaments)("ornaments" -> (if (state.ornaments) "1" else "0"))
+        Option.when(state.graces != defaults.graces)("grace" -> state.graces.param),
+        Option.when(state.ornaments != defaults.ornaments)("ornaments" -> state.ornaments.param)
       ).flatten
 
   def decode(query: Map[String, String], defaults: SessionState, song: Song): SessionState = {
@@ -118,11 +135,11 @@ object SessionParams {
   private def int(query: Map[String, String], key: String, low: Int, high: Int): Option[Int] =
     query.get(key).flatMap(_.toIntOption).filter(v => v >= low && v <= high)
 
-  /** Whether grace notes are played: yes unless the settings say `grace=0`. */
-  def gracesOf(query: Map[String, String]): Boolean = !query.get("grace").contains("0")
+  /** What grace notes do: required unless the settings say `grace=0` (hidden) or `grace=show`. */
+  def gracesOf(query: Map[String, String]): ExtraNotes = ExtraNotes.parse(query.get("grace"), DefaultGraces)
 
-  /** Whether ornaments (trills, mordents, turns, rolled chords) are played: yes unless the settings say `ornaments=0`. */
-  def ornamentsOf(query: Map[String, String]): Boolean = !query.get("ornaments").contains("0")
+  /** What ornaments (trills, mordents, turns, rolled chords) do: shown only unless the settings say `ornaments=0` (hidden) or `ornaments=req`. */
+  def ornamentsOf(query: Map[String, String]): ExtraNotes = ExtraNotes.parse(query.get("ornaments"), DefaultOrnaments)
 
   /** The pitch the song's track is split at, when the settings carry a valid one. */
   def splitOf(query: Map[String, String]): Option[Int] =

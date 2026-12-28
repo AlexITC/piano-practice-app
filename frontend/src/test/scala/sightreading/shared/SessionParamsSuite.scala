@@ -74,24 +74,33 @@ class SessionParamsSuite extends munit.FunSuite {
     assertEquals(SessionParams.encode(d.copy(fingers = false), d, Song(480, Vector(SongTrack(0, "t", notes)), 100, 4, 480)), Vector("fingers" -> "0"))
   }
 
-  test("ornaments are played unless the link says 0") {
-    assert(defaults.ornaments)
-    assert(!SessionParams.decode(Map("ornaments" -> "0"), defaults, song).ornaments)
-    assert(SessionParams.decode(Map("ornaments" -> "x"), defaults, song).ornaments)
-    assertEquals(SessionParams.encode(defaults.copy(ornaments = false), defaults, song), Vector("ornaments" -> "0"))
-    assertEquals(SessionParams.encode(defaults, defaults, song), Vector.empty)
-    assert(!SessionParams.ornamentsOf(Map("ornaments" -> "0")))
-    assert(SessionParams.ornamentsOf(Map.empty))
-    assert(SessionParams.Keys.contains("ornaments"))
+  test("defaults: grace notes required, ornaments shown only") {
+    assertEquals(defaults.graces, ExtraNotes.Required)
+    assertEquals(defaults.ornaments, ExtraNotes.ShownOnly)
+    assertEquals(SessionParams.gracesOf(Map.empty), ExtraNotes.Required)
+    assertEquals(SessionParams.ornamentsOf(Map.empty), ExtraNotes.ShownOnly)
+    assertEquals(SessionParams.encode(defaults, defaults, song), Vector.empty[(String, String)])
+    assert(SessionParams.Keys.contains("ornaments") && SessionParams.Keys.contains("grace"))
   }
 
-  test("grace notes are played unless the link says 0") {
-    assert(defaults.graces)
-    assert(!SessionParams.decode(Map("grace" -> "0"), defaults, song).graces)
-    assert(SessionParams.decode(Map("grace" -> "x"), defaults, song).graces)
-    assertEquals(SessionParams.encode(defaults.copy(graces = false), defaults, song), Vector("grace" -> "0"))
-    assert(!SessionParams.gracesOf(Map("grace" -> "0")))
-    assert(SessionParams.gracesOf(Map.empty))
+  test("grace and ornaments values round trip, and old links keep their meaning") {
+    ExtraNotes.values.foreach { v =>
+      val state = defaults.copy(graces = v, ornaments = v)
+      val written = SessionParams.encode(state, defaults, song).toMap
+      assertEquals(SessionParams.decode(written, defaults, song).graces, v)
+      assertEquals(SessionParams.decode(written, defaults, song).ornaments, v)
+    }
+    assertEquals(SessionParams.encode(defaults.copy(graces = ExtraNotes.Hidden), defaults, song), Vector("grace" -> "0"))
+    assertEquals(SessionParams.encode(defaults.copy(graces = ExtraNotes.ShownOnly), defaults, song), Vector("grace" -> "show"))
+    assertEquals(SessionParams.encode(defaults.copy(ornaments = ExtraNotes.Required), defaults, song), Vector("ornaments" -> "req"))
+    assertEquals(SessionParams.encode(defaults.copy(ornaments = ExtraNotes.Hidden), defaults, song), Vector("ornaments" -> "0"))
+    // old links: 0 hides, 1 and anything unknown mean the default
+    assertEquals(SessionParams.gracesOf(Map("grace" -> "0")), ExtraNotes.Hidden)
+    assertEquals(SessionParams.ornamentsOf(Map("ornaments" -> "0")), ExtraNotes.Hidden)
+    assertEquals(SessionParams.gracesOf(Map("grace" -> "1")), ExtraNotes.Required)
+    assertEquals(SessionParams.ornamentsOf(Map("ornaments" -> "1")), ExtraNotes.ShownOnly)
+    assertEquals(SessionParams.gracesOf(Map("grace" -> "x")), ExtraNotes.Required)
+    assertEquals(SessionParams.ornamentsOf(Map("ornaments" -> "x")), ExtraNotes.ShownOnly)
   }
 
   test("the sound output is written only when it is not the speakers, and invalid values fall back") {
