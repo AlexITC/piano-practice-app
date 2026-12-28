@@ -32,12 +32,10 @@ object VideoLoop {
   def half(r: VideoLoop, duration: Double): Option[VideoLoop] =
     Option.when(r.length / 2 >= MinLength)(clamp(r.start, r.start + r.length / 2, duration))
 
-  /** Twice the length, growing forward and, at the end of the video, backward; None once nothing can grow. */
+  /** Twice the length: the start stays and the end moves later, up to the end of the video; None once the end is reached. */
   def doubled(r: VideoLoop, duration: Double): Option[VideoLoop] = {
-    val end = math.min(r.start + 2 * r.length, duration)
-    val start = math.max(math.min(r.start, end - 2 * r.length), 0.0)
-    val grown = clamp(start, end, duration)
-    Option.when(grown.length > r.length)(grown)
+    val grown = clamp(r.start, math.min(r.end + r.length, duration), duration)
+    Option.when(grown.end > r.end)(grown)
   }
 
   /** "1:05.3 - 1:12.0 (6.7 s)". */

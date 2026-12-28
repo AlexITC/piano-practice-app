@@ -207,7 +207,7 @@ object PracticeControls {
       button(
         tpe := "button",
         "Double",
-        title := "Make the loop twice as long, keeping its start. A#0 and B0 together on the piano do the same.",
+        title := "Make the loop twice as long: the start stays and the end moves later. A#0 and B0 together on the piano do the same.",
         disabled <-- c.loop.signal.map(r => LoopRange.doubled(r, c.song).isEmpty),
         onClick --> { _ => LoopRange.doubled(c.loop.now(), c.song).foreach(c.applyLoop) }
       )

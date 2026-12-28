@@ -193,13 +193,14 @@ class LoopStepsSuite extends munit.FunSuite {
     assertEquals(LoopRange.half(LoopRange(0, 480), song), None)
   }
 
-  test("double grows to the aligned block, then forward when it is not aligned") {
+  test("double keeps the start and grows to the right, up to the end of the song") {
     assertEquals(LoopRange.doubled(bars(9, 12), song), Some(bars(9, 16)))
-    assertEquals(LoopRange.doubled(bars(9, 16), song), Some(bars(1, 16)))
+    assertEquals(LoopRange.doubled(bars(5, 8), song), Some(bars(5, 12)))
+    assertEquals(LoopRange.doubled(bars(2, 3), song), Some(bars(2, 5)))
     assertEquals(LoopRange.doubled(bars(1, 16), song), None)
-    assertEquals(LoopRange.doubled(bars(5, 8), song), Some(bars(1, 8)))
-    assertEquals(LoopRange.doubled(bars(2, 3), song), Some(bars(2, 5))) // not on a multiple of 2 bars: grows forward
-    assertEquals(LoopRange.doubled(bars(13, 16), song), Some(bars(9, 16)))
+    assertEquals(LoopRange.doubled(bars(13, 16), song), None) // at the end: never goes left
+    assertEquals(LoopRange.doubled(bars(9, 16), song), None)
+    assertEquals(LoopRange.doubled(bars(7, 12), song), Some(bars(7, 16))) // clamped at the end
   }
 
   test("the practice sequence: first four bars, next, double, double") {
@@ -207,8 +208,8 @@ class LoopStepsSuite extends munit.FunSuite {
     val s2 = LoopRange.neighbour(s1, 1, song).get
     assertEquals(s2, bars(5, 8))
     val s3 = LoopRange.doubled(s2, song).get
-    assertEquals(s3, bars(1, 8))
-    assertEquals(LoopRange.doubled(s3, song), Some(bars(1, 16)))
+    assertEquals(s3, bars(5, 12))
+    assertEquals(LoopRange.doubled(s3, song), Some(bars(5, 16)))
   }
 
   test("a loop is described the way it is said") {

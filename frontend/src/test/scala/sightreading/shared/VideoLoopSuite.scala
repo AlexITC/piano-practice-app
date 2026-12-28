@@ -24,10 +24,11 @@ class VideoLoopSuite extends munit.FunSuite {
     assertEquals(VideoLoop.half(VideoLoop(10, 10.8), D), None)
   }
 
-  test("doubled grows forward, then backward at the end, and stops when it covers everything") {
+  test("doubled keeps the start, grows to the right and stops at the end") {
     assertEquals(VideoLoop.doubled(VideoLoop(10, 20), D), Some(VideoLoop(10, 30)))
-    assertEquals(VideoLoop.doubled(VideoLoop(45, 60), D), Some(VideoLoop(30, 60)))
-    assertEquals(VideoLoop.doubled(VideoLoop(40, 60), D), Some(VideoLoop(20, 60)))
+    assertEquals(VideoLoop.doubled(VideoLoop(45, 55), D), Some(VideoLoop(45, 60)))
+    assertEquals(VideoLoop.doubled(VideoLoop(45, 60), D), None)
+    assertEquals(VideoLoop.doubled(VideoLoop(40, 60), D), None)
     assertEquals(VideoLoop.doubled(VideoLoop(0, 60), D), None)
   }
 

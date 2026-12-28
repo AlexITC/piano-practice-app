@@ -421,7 +421,7 @@ object PracticeApp {
       case Gesture.Previous => moveLoop(LoopRange.neighbour(loop.now(), -1, song), "No earlier section")
       case Gesture.Next     => moveLoop(LoopRange.neighbour(loop.now(), 1, song), "No later section")
       case Gesture.Half     => moveLoop(LoopRange.half(loop.now(), song), "The loop is already as short as it gets")
-      case Gesture.Double   => moveLoop(LoopRange.doubled(loop.now(), song), "The loop already covers all it can")
+      case Gesture.Double   => moveLoop(LoopRange.doubled(loop.now(), song), "The loop already reaches the end")
       case Gesture.Record   => toggleRecording()
     }
 
