@@ -31,6 +31,9 @@ object PracticeApp {
   /** A take being played back: what is still to sound, and when it began. */
   private final case class Replaying(number: Int, pending: List[TakeEvent], startedAt: Double)
 
+  /** What a rebuilt session takes over from the one it replaces: the mode, whether it was paused, and where it was. */
+  private final case class Resume(listening: Boolean, paused: Boolean, holding: Boolean, position: Double)
+
   def apply(): HtmlElement = {
     val songName = Option(new dom.URLSearchParams(dom.window.location.search).get("song")).filter(LibraryScan.isSafeName)
     val song = Var(Option.empty[Song])
@@ -44,6 +47,8 @@ object PracticeApp {
     val midi = new MidiInput
     val synth = new Synth
     val midiOut = new MidiOutput(midi)
+    // Set by a session that is about to be replaced by a rebuild of the same song, read by the next one.
+    var resume = Option.empty[Resume]
     // Closing the page must not leave a note held on the piano.
     dom.window.addEventListener("pagehide", (_: dom.Event) => midiOut.allOff())
     List("pointerdown", "keydown", "touchstart", "click").foreach { name =>
@@ -113,6 +118,8 @@ object PracticeApp {
 
     div(
       cls := "layout",
+      // The MIDI input belongs to the page, not to a session: sessions come and go with every rebuild.
+      midi.bindings,
       windowEvents(_.onDragOver.preventDefault) --> { _ => if (canDrop) dragging.set(true) },
       windowEvents(_.onDragLeave) --> { ev => if (ev.relatedTarget == null) dragging.set(false) },
       windowEvents(_.onDrop.preventDefault) --> { ev =>
@@ -133,7 +140,9 @@ object PracticeApp {
           val split = original.filter(_.tracks.size == 1).map(raw => SplitControl(splitAt, (_, text) => rebuild(raw, text)))
           val graceControl = original.filter(_.hasGraces).map(raw => GraceControl(graces, text => rebuild(raw, text)))
           val ornamentControl = original.filter(_.hasOrnaments).map(raw => GraceControl(ornaments, text => rebuild(raw, text)))
-          session(s, songName, midi, midiOut, synth, saved, store, split, graceControl, ornamentControl)
+          val taken = resume
+          resume = None
+          session(s, songName, midi, midiOut, synth, saved, store, split, graceControl, ornamentControl, taken, r => resume = Some(r))
         case (None, Some(h)) =>
           div(
             p("The browser needs your permission to read the library folder again."),
@@ -185,7 +194,7 @@ object PracticeApp {
     if (fromLink.nonEmpty) fromLink else saved
   }
 
-  private def session(song: Song, songName: Option[String], midi: MidiInput, midiOut: MidiOutput, synth: Synth, saved: Map[String, String], store: Option[SongStore], split: Option[SplitControl], graceControl: Option[GraceControl], ornamentControl: Option[GraceControl]): HtmlElement = {
+  private def session(song: Song, songName: Option[String], midi: MidiInput, midiOut: MidiOutput, synth: Synth, saved: Map[String, String], store: Option[SongStore], split: Option[SplitControl], graceControl: Option[GraceControl], ornamentControl: Option[GraceControl], resumed: Option[Resume], handOver: Resume => Unit): HtmlElement = {
     val reducedMotion = dom.window.matchMedia("(prefers-reduced-motion: reduce)").matches
     val defaults = SessionParams.defaults(song, reducedMotion)
     val initial = SessionParams.decode(activeSettings(saved), defaults, song)
@@ -233,8 +242,8 @@ object PracticeApp {
     // Listen: every track plays by itself and nothing waits. Practise: the wait mode. A song from the library opens
     // paused, and so does any song while the browser still keeps audio silent (a drop is not a click): it starts on the
     // first key or click instead of playing without sound.
-    val listening = Var(true)
-    val paused = Var(songName.isDefined || !synth.running)
+    val listening = Var(resumed.forall(_.listening))
+    val paused = Var(resumed.fold(songName.isDefined || !synth.running)(_.paused))
     var scrubbing = false
     var placed = false
     var loopChords = Vector.empty[Chord]
@@ -278,6 +287,13 @@ object PracticeApp {
       holding.set(!listening.now() && loopStart.now() == LoopStart.WaitForKey)
     }
     restart(true)
+    // A rebuilt session carries on where the one before it was.
+    resumed.foreach { r =>
+      seekTo(r.position)
+      holding.set(r.holding)
+    }
+    // Called just before the song is rebuilt (hands, grace notes): the next session takes this over.
+    def handOverToRebuild(): Unit = handOver(Resume(listening.now(), paused.now(), holding.now(), practice.position))
 
     def applyLoop(r: LoopRange): Unit = {
       loop.set(r) // also re-syncs the text fields when the typed values were adjusted
@@ -483,6 +499,7 @@ object PracticeApp {
     def setToggle(ctl: GraceControl, next: SessionState): Unit = {
       writeUrl(next)
       store.foreach(_.save(savedText(next)))
+      handOverToRebuild()
       ctl.change(savedText(next))
     }
 
@@ -715,6 +732,7 @@ object PracticeApp {
             val next = snapshot().copy(modes = defaults.modes, split = at)
             writeUrl(next)
             store.foreach(_.save(savedText(next)))
+            handOverToRebuild()
             ctl.change(at, savedText(next))
           }
         )
