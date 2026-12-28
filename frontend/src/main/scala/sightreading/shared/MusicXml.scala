@@ -4,7 +4,9 @@ package sightreading.shared
  * Reads a MusicXML score (the uncompressed `score-partwise` form) as a [[Song]]: every staff of every part is a
  * track, ties are joined, rests sound nothing. Grace notes become short notes (`SongNote.grace`): a slashed one sounds
  * just before the note it ornaments, which stays on the beat, an unslashed one takes the first part of that note's
- * length. Every tempo (sound element or metronome mark) and time signature is kept at the tick where it applies,
+ * length. Trills, mordents, turns and rolled chords are played out (see [[Ornaments]]; `SongNote.ornament` marks the
+ * extra notes, `written` the original times of a note an ornament changed), unless the score spells a trill out in
+ * hidden notes. Every tempo (sound element or metronome mark) and time signature is kept at the tick where it applies,
  * repeated sections included; a text-only "rit." without a number is not a tempo.
  * Repeats, numbered endings, D.C., D.S., Fine and To Coda are followed ([[PlayOrder]]), so the song is as long as the
  * performance. Pure, like [[MidiFile]].
@@ -33,13 +35,24 @@ object MusicXml {
 
   private final case class GraceNote(pitch: Int, staff: Int, finger: Option[Int])
 
+  /** An ornament on the note at `index` of `staff`: its spelling (letter 0 = C to 6 = B), the key signature and the accidental marks above and below. */
+  private final case class OrnamentAt(staff: Int, index: Int, kind: Ornaments.Kind, letter: Int, octave: Int, fifths: Int, above: Option[Int], below: Option[Int])
+
+  /** A note of a chord that is rolled (arpeggiated), up or down. */
+  private final case class RollAt(staff: Int, index: Int, up: Boolean)
+
+  private val Letters = Vector("C", "D", "E", "F", "G", "A", "B")
+  private val SharpOrder = Vector(3, 0, 4, 1, 5, 2, 6) // F C G D A E B
+  private val MarkAlters = Map("sharp" -> 1, "natural" -> 0, "flat" -> -1, "double-sharp" -> 2, "flat-flat" -> -2)
+  private val OrnamentNames = Set("grace", "trill-mark", "wavy-line", "mordent", "inverted-mordent", "turn", "inverted-turn", "delayed-turn", "arpeggiate")
+
   private def read(root: XmlNode): Song = {
     if (root.name == "score-timewise") throw new Malformed("Timewise MusicXML is not supported")
     if (root.name != "score-partwise") throw new Malformed("Not a MIDI or MusicXML file")
 
     val partNames = root.child("part-list").toVector.flatMap(_.all("score-part")).flatMap(p => p.attrs.get("id").map(_ -> p.textOf("part-name").getOrElse(""))).toMap
     val parts = root.all("part")
-    val ppq = withGraceRoom(common(divisionsIn(root)), hasGrace(root))
+    val ppq = withRoom(common(divisionsIn(root)), needsRoom(root))
     val meta = new Meta
 
     // Per part, per staff: the notes found so far.
@@ -55,6 +68,10 @@ object MusicXml {
       var graces = Vector.empty[Vector[GraceNote]]
       var slashed = false
       var measureStart = 0
+      var fifths = 0
+      var ornaments = Vector.empty[OrnamentAt]
+      var rolls = Vector.empty[RollAt]
+      var hidden = Vector.empty[(Int, Int)] // staff and start of the notes the score does not print (some scores spell a trill out in them)
       var firstLength = Option.empty[Int]
       var firstImplicit = false
       def append(staff: Int, n: SongNote): Int = {
@@ -78,6 +95,7 @@ object MusicXml {
             case "attributes" =>
               e.textOf("divisions").flatMap(_.toIntOption).filter(_ > 0).foreach(divisions = _)
               e.child("time").foreach(meta.signature(_, ppq, pos))
+              e.child("key").flatMap(_.textOf("fifths")).flatMap(_.toIntOption).foreach(fifths = _)
             case "sound" => meta.tempo(e, pos)
             case "direction" =>
               // A sound element's tempo is exact; the printed metronome mark is the fallback for the same direction.
@@ -120,6 +138,7 @@ object MusicXml {
                   val staff = e.textOf("staff").flatMap(_.toIntOption).getOrElse(1)
                   val types = (e.all("tie") ++ e.child("notations").toVector.flatMap(_.all("tied"))).flatMap(_.attrs.get("type")).toSet
                   val key = (staff, p)
+                  if (e.attrs.get("print-object").contains("no")) hidden :+= (staff -> (start + graceDelay))
                   val open = if (types("stop")) ties.get(key).filter(_.end == start) else None
                   val notes = staffNotes.getOrElse(staff, Vector.empty)
                   val index = open match {
@@ -127,7 +146,12 @@ object MusicXml {
                       staffNotes(staff) = notes.updated(o.index, notes(o.index).copy(end = start + duration))
                       o.index
                     case None =>
-                      append(staff, SongNote(p, start + graceDelay, start + duration, 0, fingerOf(e)))
+                      val at = append(staff, SongNote(p, start + graceDelay, start + duration, 0, fingerOf(e)))
+                      ornamentOf(e, staff, at, fifths).foreach(o => ornaments :+= o)
+                      if (e.child("notations").exists(_.has("arpeggiate"))) {
+                        rolls :+= RollAt(staff, at, !e.child("notations").flatMap(_.child("arpeggiate")).exists(_.attrs.get("direction").contains("down")))
+                      }
+                      at
                   }
                   if (types("start")) ties(key) = Open(index, start + duration) else ties.remove(key)
                 }
@@ -140,6 +164,36 @@ object MusicXml {
           firstImplicit = measure.attrs.get("implicit").contains("yes") || measure.attrs.get("number").contains("0")
         }
         measureStart = furthest
+      }
+      ornaments.foreach { o =>
+        val n = staffNotes(o.staff)(o.index)
+        val spelled = (letter: Int, octave: Int, mark: Option[Int]) => neighbour(letter, octave, o.fifths, mark)
+        val upper = o.letter + 1 match {
+          case 7 => spelled(0, o.octave + 1, o.above)
+          case l => spelled(l, o.octave, o.above)
+        }
+        val lower = o.letter - 1 match {
+          case -1 => spelled(6, o.octave - 1, o.below)
+          case l  => spelled(l, o.octave, o.below)
+        }
+        val played = Ornaments.slices(o.kind, n.pitch, upper, lower, n.start, n.end, ppq)
+        val realised = hidden.exists((staff, s) => staff == o.staff && s >= n.start && s < n.end)
+        val valid = played.forall(s => s.pitch >= 0 && s.pitch <= 127)
+        if (!realised && valid && played.nonEmpty && total + played.size <= MidiFile.MaxNotes) {
+          played.foreach { s =>
+            if (s.real) staffNotes(o.staff) = staffNotes(o.staff).updated(o.index, n.copy(start = s.start, end = s.end, written = Some((n.start, n.end))))
+            else append(o.staff, n.copy(pitch = s.pitch, start = s.start, end = s.end, finger = None, ornament = true))
+          }
+        }
+      }
+      val ornamented = ornaments.map(o => (o.staff, o.index)).toSet
+      rolls.filterNot(r => ornamented((r.staff, r.index))).groupBy(r => (r.staff, staffNotes(r.staff)(r.index).start)).values.filter(_.size > 1).foreach { chord =>
+        val ordered = chord.sortBy(r => staffNotes(r.staff)(r.index).pitch)
+        (if (chord.head.up) ordered else ordered.reverse).zipWithIndex.foreach { (r, k) =>
+          val n = staffNotes(r.staff)(r.index)
+          val delay = math.min(k * Ornaments.rollStep(ppq), (n.end - n.start) / 2)
+          staffNotes(r.staff) = staffNotes(r.staff).updated(r.index, n.copy(start = n.start + delay, written = Some((n.start, n.end))))
+        }
       }
       val name = partNames.getOrElse(part.attrs.getOrElse("id", ""), "").take(MaxNameLength)
       val staves = staffNotes.keys.toVector.sorted
@@ -157,7 +211,7 @@ object MusicXml {
     // A pickup measure is shorter than a bar: leave the missing part empty so that the bar lines fall where the score has them.
     val shift = meta.pickup.filter(l => l > 0 && l < barTicks).fold(0)(barTicks - _)
     val songTracks = named.zipWithIndex.map { case ((name, notes), i) =>
-      SongTrack(i, if (name.isEmpty) s"Track ${i + 1}" else name, notes.map(n => n.copy(start = n.start + shift, end = n.end + shift, track = i)).sortBy(n => (n.start, n.pitch)))
+      SongTrack(i, if (name.isEmpty) s"Track ${i + 1}" else name, notes.map(n => n.copy(start = n.start + shift, end = n.end + shift, track = i, written = n.written.map((s, e) => (s + shift, e + shift)))).sortBy(n => (n.start, n.pitch)))
     }
     Song.of(ppq, songTracks, TempoMap.of(ppq, meta.tempos.map(c => c.copy(tick = c.tick + shift))), MeterMap.of(ppq, meta.meters.map(c => c.copy(tick = c.tick + shift))))
   }
@@ -176,10 +230,36 @@ object MusicXml {
     }
   }
 
-  private def hasGrace(n: XmlNode): Boolean = n.name == "grace" || n.children.exists(hasGrace)
+  /** The ornament written on a note, with what is needed to find its neighbours. */
+  private def ornamentOf(note: XmlNode, staff: Int, index: Int, fifths: Int): Option[OrnamentAt] =
+    for {
+      ornaments <- note.child("notations").flatMap(_.child("ornaments"))
+      kind <- Vector(
+        Option.when(ornaments.has("trill-mark") || ornaments.all("wavy-line").exists(_.attrs.get("type").contains("start")))(Ornaments.Kind.Trill),
+        Option.when(ornaments.has("mordent"))(Ornaments.Kind.Mordent),
+        Option.when(ornaments.has("inverted-mordent"))(Ornaments.Kind.InvertedMordent),
+        Option.when(ornaments.has("turn") || ornaments.has("delayed-turn"))(Ornaments.Kind.Turn),
+        Option.when(ornaments.has("inverted-turn"))(Ornaments.Kind.InvertedTurn)
+      ).flatten.headOption
+      pitch <- note.child("pitch")
+      letter <- pitch.textOf("step").map(Letters.indexOf).filter(_ >= 0)
+      octave <- pitch.textOf("octave").flatMap(_.toIntOption)
+    } yield {
+      val marks = ornaments.all("accidental-mark").flatMap(m => MarkAlters.get(m.text.trim).map(a => m.attrs.get("placement") -> a))
+      def markAt(placement: String): Option[Int] = marks.find(_._1.contains(placement)).orElse(marks.find(_._1.isEmpty)).map(_._2)
+      OrnamentAt(staff, index, kind, letter, octave, fifths, markAt("above"), markAt("below"))
+    }
 
-  private def withGraceRoom(ppq: Int, graces: Boolean): Int =
-    if (graces && ppq < GraceMinPpq && ((GraceMinPpq + ppq - 1) / ppq) * ppq <= MaxPpq) ((GraceMinPpq + ppq - 1) / ppq) * ppq else ppq
+  /** The pitch of a step in the key (or with the accidental the ornament marks) for the letter and octave. */
+  private def neighbour(letter: Int, octave: Int, fifths: Int, mark: Option[Int]): Int = {
+    val inKey = if (fifths > 0 && SharpOrder.take(fifths).contains(letter)) 1 else if (fifths < 0 && SharpOrder.reverse.take(-fifths).contains(letter)) -1 else 0
+    (octave + 1) * 12 + Steps(Letters(letter)) + mark.getOrElse(inKey)
+  }
+
+  private def needsRoom(n: XmlNode): Boolean = OrnamentNames(n.name) || n.children.exists(needsRoom)
+
+  private def withRoom(ppq: Int, needed: Boolean): Int =
+    if (needed && ppq < GraceMinPpq && ((GraceMinPpq + ppq - 1) / ppq) * ppq <= MaxPpq) ((GraceMinPpq + ppq - 1) / ppq) * ppq else ppq
 
   /** The finger a note is marked with: the first digit 1 to 5 of its fingering (so "3-1" and substitutions give the first). */
   private def fingerOf(note: XmlNode): Option[Int] =

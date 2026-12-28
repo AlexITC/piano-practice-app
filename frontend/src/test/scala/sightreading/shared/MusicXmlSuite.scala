@@ -381,4 +381,120 @@ class MusicXmlSuite extends munit.FunSuite {
     val chords = Practice.chords(notes, song.ppq)
     assertEquals(chords.map(_.pitches), Vector(Set(69), Set(68), Set(65), Set(64)))
   }
+
+  private def orn(inner: String): String = s"<notations><ornaments>$inner</ornaments></notations>"
+  private def keyed(fifths: Int): String = s"<attributes><divisions>2</divisions><key><fifths>$fifths</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+  private def spans(song: Song): Vector[(Int, Int, Int)] = song.tracks.head.notes.map(n => (n.pitch, n.start, n.end))
+
+  test("a trill alternates the note and the one above in thirty-seconds, from the note to the note, over its whole length") {
+    val song = parse(score(measure(1, note("C", 5, 4, orn("<trill-mark/>")), fourFour)))
+    val notes = song.tracks.head.notes
+    assertEquals(notes.map(_.pitch), Vector.tabulate(15)(i => if (i % 2 == 0) 72 else 74))
+    assertEquals((notes.head.start, notes.last.end), (0, 384))
+    assert(notes.zip(notes.tail).forall((a, b) => a.end == b.start))
+    assertEquals(notes.map(_.ornament), false +: Vector.fill(14)(true))
+    assertEquals(notes.head.written, Some((0, 384)))
+    assert(song.hasOrnaments)
+  }
+
+  test("a trill goes to the step above in the key, or by its accidental mark") {
+    val inKey = parse(score(measure(1, note("E", 4, 4, orn("<trill-mark/>")), keyed(1))))
+    assertEquals(inKey.tracks.head.notes.map(_.pitch).take(2), Vector(64, 66)) // F sharp in G major
+    val marked = parse(score(measure(1, note("E", 4, 4, orn("""<trill-mark/><accidental-mark placement="above">flat</accidental-mark>""")), fourFour)))
+    assertEquals(marked.tracks.head.notes.map(_.pitch).take(2), Vector(64, 64 + 1 - 1)) // F flat is E
+    val natural = parse(score(measure(1, note("F", 4, 4, orn("""<trill-mark/><accidental-mark>sharp</accidental-mark>""")), fourFour)))
+    assertEquals(natural.tracks.head.notes.map(_.pitch).take(2), Vector(65, 68)) // G sharp
+  }
+
+  test("a trill that the score spells out in hidden notes is left alone") {
+    def hidden(step: String) = s"""<note print-object="no"><pitch><step>$step</step><octave>5</octave></pitch><duration>1</duration></note>"""
+    val body = note("C", 5, 2, orn("<trill-mark/>")) + "<backup><duration>2</duration></backup>" + hidden("C") + hidden("D")
+    val song = parse(score(measure(1, body, fourFour)))
+    assertEquals(song.tracks.head.notes.size, 3)
+    assert(!song.hasOrnaments)
+  }
+
+  test("a wavy line starting on a note trills it") {
+    val song = parse(score(measure(1, note("C", 4, 4, orn("""<wavy-line type="start"/>""")), fourFour)))
+    assert(song.tracks.head.notes.size > 3)
+    val stop = parse(score(measure(1, note("C", 4, 4, orn("""<wavy-line type="stop"/>""")), fourFour)))
+    assertEquals(stop.tracks.head.notes.size, 1)
+  }
+
+  test("a tied trill covers the whole tied length") {
+    val m1 = measure(1, note("C", 5, 8, orn("<trill-mark/>") + """<tie type="start"/>"""), fourFour)
+    val m2 = measure(2, note("C", 5, 4, """<tie type="stop"/>"""))
+    val notes = parse(score(m1 + m2)).tracks.head.notes
+    assertEquals(notes.map(_.end).max, 12 * 96)
+    assertEquals(notes.size, 31) // capped
+    assertEquals((notes.head.pitch, notes.last.pitch), (72, 72))
+  }
+
+  test("a mordent is the note, the one below and the note; an inverted mordent has the one above") {
+    val mordent = parse(score(measure(1, note("C", 4, 2, orn("<mordent/>")), fourFour)))
+    assertEquals(spans(mordent), Vector((60, 0, 16), (59, 16, 32), (60, 32, 192)).sortBy(x => (x._2, x._1)))
+    val inverted = parse(score(measure(1, note("C", 4, 2, orn("<inverted-mordent/>")), fourFour)))
+    assertEquals(spans(inverted), Vector((60, 0, 16), (62, 16, 32), (60, 32, 192)))
+    assertEquals(inverted.tracks.head.notes.map(_.ornament), Vector(false, true, true))
+  }
+
+  test("a turn is four even notes at the start, an inverted turn starts below") {
+    val turn = parse(score(measure(1, note("C", 4, 2, orn("<turn/>")), fourFour)))
+    assertEquals(spans(turn), Vector((62, 0, 24), (60, 24, 48), (59, 48, 72), (60, 72, 192)))
+    val inverted = parse(score(measure(1, note("C", 4, 2, orn("<inverted-turn/>")), fourFour)))
+    assertEquals(inverted.tracks.head.notes.map(_.pitch), Vector(59, 60, 62, 60))
+    val delayed = parse(score(measure(1, note("C", 4, 2, orn("<delayed-turn/>")), fourFour)))
+    assertEquals(delayed.tracks.head.notes.map(_.pitch), Vector(62, 60, 59, 60))
+  }
+
+  private val arpeggio = "<notations><arpeggiate/></notations>"
+  private val rolled = note("C", 4, 4, arpeggio) + note("E", 4, 4, "<chord/>" + arpeggio) + note("G", 4, 4, "<chord/>" + arpeggio)
+
+  test("a rolled chord starts its notes a thirty-second apart, bottom to top, and keeps their ends") {
+    val song = parse(score(measure(1, rolled, fourFour)))
+    assertEquals(spans(song), Vector((60, 0, 384), (64, 24, 384), (67, 48, 384)))
+    assert(song.tracks.head.notes.forall(!_.ornament))
+    assert(song.hasOrnaments)
+  }
+
+  test("a chord rolled down starts at the top") {
+    val down = """<notations><arpeggiate direction="down"/></notations>"""
+    val body = note("C", 4, 4, down) + note("E", 4, 4, "<chord/>" + down)
+    assertEquals(spans(parse(score(measure(1, body, fourFour)))), Vector((64, 0, 384), (60, 24, 384)).sortBy(x => (x._2, x._1)))
+  }
+
+  test("a rolled chord is one wait-mode step") {
+    val song = parse(score(measure(1, rolled + note("A", 4, 4), fourFour)))
+    val chords = Practice.chords(song.tracks.head.notes, song.ppq)
+    assertEquals(chords.map(c => (c.tick, c.pitches)), Vector((0, Set(60, 64, 67)), (384, Set(69))))
+  }
+
+  test("ornament notes are never wait-mode steps, only the main note is") {
+    val song = parse(score(measure(1, note("C", 5, 4, orn("<trill-mark/>")) + note("D", 5, 4), fourFour)))
+    assertEquals(Practice.chords(song.tracks.head.notes, song.ppq).map(c => (c.tick, c.pitches)), Vector((0, Set(72)), (384, Set(74))))
+  }
+
+  test("without ornaments the song is the written notes, with chord notes starting together") {
+    val trilled = parse(score(measure(1, note("C", 5, 4, orn("<trill-mark/>")) + note("D", 5, 2, orn("<turn/>")), fourFour)))
+    assertEquals(spans(trilled.withoutOrnaments), Vector((72, 0, 384), (74, 384, 576)))
+    assert(!trilled.withoutOrnaments.hasOrnaments)
+    val chord = parse(score(measure(1, rolled, fourFour)))
+    assertEquals(spans(chord.withoutOrnaments), Vector((60, 0, 384), (64, 0, 384), (67, 0, 384)))
+  }
+
+  test("ornaments in a repeated section are played each time, and a pickup shifts them with the notes") {
+    val m1 = measure(1, note("C", 4, 8), fourFour + """<barline location="left"><repeat direction="forward"/></barline>""")
+    val m2 = measure(2, note("C", 5, 8, orn("<mordent/>")) + """<barline location="right"><repeat direction="backward"/></barline>""")
+    val song = parse(score(m1 + m2))
+    assertEquals(song.tracks.head.notes.count(_.ornament), 4)
+    assertEquals(song.tracks.head.notes.count(_.written.isDefined), 2)
+    val pickup = parse(score(measure(0, note("A", 4, 2), fourFour, " implicit=\"yes\"") + measure(1, note("C", 5, 4, orn("<mordent/>")))))
+    val real = pickup.tracks.head.notes.find(_.written.isDefined).get
+    assertEquals((real.start, real.end, real.written), (768, 784, Some((768, 1152))))
+  }
+
+  test("a note shorter than a sixteenth is left plain") {
+    val short = parse(score(measure(1, "<note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><notations><ornaments><trill-mark/></ornaments></notations></note>" + note("D", 5, 7), keyed(0).replace("<divisions>2", "<divisions>16"))))
+    assertEquals(short.tracks.head.notes.size, 2)
+  }
 }

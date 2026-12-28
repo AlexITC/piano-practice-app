@@ -50,12 +50,15 @@ object PracticeApp {
       dom.window.addEventListener(name, (_: dom.Event) => synth.start(), true)
     }
 
-    // The song as read, split into hands and with or without its grace notes. The new settings are kept
+    // The song as read, split into hands and with or without its grace notes and ornaments. The new settings are kept
     // as the saved ones, since the song reads its settings again.
-    def build(raw: Song, at: Option[Int], graces: Boolean): Song = HandSplit(if (graces) raw else raw.withoutGraces, at)
-    def rebuild(raw: Song, at: Option[Int], graces: Boolean, settings: String): Unit = {
+    def build(raw: Song, settings: Map[String, String]): Song = {
+      val graced = if (SessionParams.gracesOf(settings)) raw else raw.withoutGraces
+      HandSplit(if (SessionParams.ornamentsOf(settings)) graced else graced.withoutOrnaments, SessionParams.splitOf(settings).filter(_ => raw.tracks.size == 1))
+    }
+    def rebuild(raw: Song, settings: String): Unit = {
       saved = SavedSettings.parse(settings)
-      song.set(Some(build(raw, at, graces)))
+      song.set(Some(build(raw, saved)))
     }
 
     // The song opens once its saved settings are in: the library folder's file for a library song, else the browser's copy.
@@ -74,7 +77,7 @@ object PracticeApp {
                   }
                   error.set(None)
                   original = Some(s)
-                  song.set(Some(build(s, SessionParams.splitOf(activeSettings(saved)), SessionParams.gracesOf(activeSettings(saved)))))
+                  song.set(Some(build(s, activeSettings(saved))))
                 }
             case Left(e) => error.set(Some(e))
           }
@@ -125,10 +128,12 @@ object PracticeApp {
       child <-- song.signal.combineWith(needAccess.signal).map {
         case (Some(s), _) =>
           val graces = SessionParams.gracesOf(activeSettings(saved))
+          val ornaments = SessionParams.ornamentsOf(activeSettings(saved))
           val splitAt = SessionParams.splitOf(activeSettings(saved)).filter(_ => s.tracks.size == 2)
-          val split = original.filter(_.tracks.size == 1).map(raw => SplitControl(splitAt, (at, text) => rebuild(raw, at, graces, text)))
-          val graceControl = original.filter(_.hasGraces).map(raw => GraceControl(graces, (on, text) => rebuild(raw, SessionParams.splitOf(SavedSettings.parse(text)).filter(_ => raw.tracks.size == 1), on, text)))
-          session(s, songName, midi, midiOut, synth, saved, store, split, graceControl)
+          val split = original.filter(_.tracks.size == 1).map(raw => SplitControl(splitAt, (_, text) => rebuild(raw, text)))
+          val graceControl = original.filter(_.hasGraces).map(raw => GraceControl(graces, text => rebuild(raw, text)))
+          val ornamentControl = original.filter(_.hasOrnaments).map(raw => GraceControl(ornaments, text => rebuild(raw, text)))
+          session(s, songName, midi, midiOut, synth, saved, store, split, graceControl, ornamentControl)
         case (None, Some(h)) =>
           div(
             p("The browser needs your permission to read the library folder again."),
@@ -170,8 +175,8 @@ object PracticeApp {
   /** Offered for a song with a single track: where it is split into hands now, and how to change that (given the new settings text). */
   private final case class SplitControl(at: Option[Int], change: (Option[Int], String) => Unit)
 
-  /** Offered for a song with grace notes: whether they are played now, and how to change that (given the new settings text). */
-  private final case class GraceControl(on: Boolean, change: (Boolean, String) => Unit)
+  /** Offered for a song with grace notes (or ornaments): whether they are played now, and how to change that (given the new settings text). */
+  private final case class GraceControl(on: Boolean, change: String => Unit)
 
   /** A link with any setting reproduces exactly that; a bare address opens with what was saved for the song. */
   private def activeSettings(saved: Map[String, String]): Map[String, String] = {
@@ -180,7 +185,7 @@ object PracticeApp {
     if (fromLink.nonEmpty) fromLink else saved
   }
 
-  private def session(song: Song, songName: Option[String], midi: MidiInput, midiOut: MidiOutput, synth: Synth, saved: Map[String, String], store: Option[SongStore], split: Option[SplitControl], graceControl: Option[GraceControl]): HtmlElement = {
+  private def session(song: Song, songName: Option[String], midi: MidiInput, midiOut: MidiOutput, synth: Synth, saved: Map[String, String], store: Option[SongStore], split: Option[SplitControl], graceControl: Option[GraceControl], ornamentControl: Option[GraceControl]): HtmlElement = {
     val reducedMotion = dom.window.matchMedia("(prefers-reduced-motion: reduce)").matches
     val defaults = SessionParams.defaults(song, reducedMotion)
     val initial = SessionParams.decode(activeSettings(saved), defaults, song)
@@ -200,6 +205,7 @@ object PracticeApp {
     val easy = Var(initial.easy)
     val fingers = Var(initial.fingers)
     val graces = initial.graces
+    val ornaments = initial.ornaments
     val hasFingers = song.tracks.exists(_.notes.exists(_.finger.isDefined))
     val shortcutsOpen = Var(false)
     val settingsOpen = Var(false)
@@ -456,11 +462,11 @@ object PracticeApp {
     val splitNow = split.flatMap(_.at)
     val state: Signal[SessionState] =
       Signal.combine(speed.signal, zoom.signal, loop.signal, modes.signal, theme.signal, intensity.signal, loopStart.signal, easy.signal, fingers.signal.combineWith(output.signal)).map { (b, z, l, m, t, i, s, e, fo) =>
-        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e, splitNow, fo._1, fo._2, graces)
+        SessionState(b, z, l, song.tracks.map(tr => m(tr.index)), t, i, s, e, splitNow, fo._1, fo._2, graces, ornaments)
       }
 
     def snapshot(): SessionState =
-      SessionState(speed.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow, fingers.now(), output.now(), graces)
+      SessionState(speed.now(), zoom.now(), loop.now(), song.tracks.map(tr => modes.now()(tr.index)), theme.now(), intensity.now(), loopStart.now(), easy.now(), splitNow, fingers.now(), output.now(), graces, ornaments)
     def savedText(s: SessionState): String = SavedSettings.render(SessionParams.encode(s, defaults, song))
 
     // The address bar follows the settings (without adding history entries), so a link reproduces them.
@@ -473,12 +479,11 @@ object PracticeApp {
       catch { case _: Throwable => () } // some browsers throttle or refuse address changes; the page works without
     }
 
-    // The song is rebuilt with or without its grace notes and reads its settings again, so they are written first.
-    def setGraces(ctl: GraceControl, on: Boolean = true): Unit = {
-      val next = snapshot().copy(graces = on)
+    // The song is rebuilt with or without its grace notes and ornaments and reads its settings again, so they are written first.
+    def setToggle(ctl: GraceControl, next: SessionState): Unit = {
       writeUrl(next)
       store.foreach(_.save(savedText(next)))
-      ctl.change(on, savedText(next))
+      ctl.change(savedText(next))
     }
 
     def resetToDefaults(): Unit = {
@@ -493,8 +498,8 @@ object PracticeApp {
       fingers.set(defaults.fingers)
       output.set(defaults.output)
       restart(true)
-      // The grace notes are part of the song as built, so putting them back rebuilds it.
-      if (!graces) graceControl.foreach(setGraces(_))
+      // The grace notes and ornaments are part of the song as built, so putting them back rebuilds it.
+      if (!graces || !ornaments) graceControl.orElse(ornamentControl).foreach(ctl => setToggle(ctl, snapshot().copy(graces = true, ornaments = true)))
     }
 
     val strip = new TimelineStrip(song, () => loop.now(), applyLoop, t => seekTo(t.toDouble))
@@ -714,7 +719,8 @@ object PracticeApp {
           }
         )
       },
-      graces = graceControl.map(ctl => PracticeControls.GracesControl(graces, on => setGraces(ctl, on))),
+      graces = graceControl.map(ctl => PracticeControls.GracesControl(graces, on => setToggle(ctl, snapshot().copy(graces = on)))),
+      ornaments = ornamentControl.map(ctl => PracticeControls.OrnamentsControl(ornaments, on => setToggle(ctl, snapshot().copy(ornaments = on)))),
       folder = store.filter(_.folderOffered).map(st => PracticeControls.FolderControl(st.folderWritable.signal, () => st.enableFolder(savedText(snapshot())))),
       recording = recording.signal,
       takes = takes.signal,

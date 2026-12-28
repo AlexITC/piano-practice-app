@@ -74,6 +74,17 @@ class SessionParamsSuite extends munit.FunSuite {
     assertEquals(SessionParams.encode(d.copy(fingers = false), d, Song(480, Vector(SongTrack(0, "t", notes)), 100, 4, 480)), Vector("fingers" -> "0"))
   }
 
+  test("ornaments are played unless the link says 0") {
+    assert(defaults.ornaments)
+    assert(!SessionParams.decode(Map("ornaments" -> "0"), defaults, song).ornaments)
+    assert(SessionParams.decode(Map("ornaments" -> "x"), defaults, song).ornaments)
+    assertEquals(SessionParams.encode(defaults.copy(ornaments = false), defaults, song), Vector("ornaments" -> "0"))
+    assertEquals(SessionParams.encode(defaults, defaults, song), Vector.empty)
+    assert(!SessionParams.ornamentsOf(Map("ornaments" -> "0")))
+    assert(SessionParams.ornamentsOf(Map.empty))
+    assert(SessionParams.Keys.contains("ornaments"))
+  }
+
   test("grace notes are played unless the link says 0") {
     assert(defaults.graces)
     assert(!SessionParams.decode(Map("grace" -> "0"), defaults, song).graces)
