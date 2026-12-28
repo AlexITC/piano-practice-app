@@ -469,9 +469,34 @@ class MusicXmlSuite extends munit.FunSuite {
     assertEquals(chords.map(c => (c.tick, c.pitches)), Vector((0, Set(60, 64, 67)), (384, Set(69))))
   }
 
-  test("ornament notes are never wait-mode steps, only the main note is") {
+  private def steps(song: Song): Vector[(Int, Set[Int])] = Practice.chords(song.tracks.head.notes, song.ppq).map(c => (c.tick, c.pitches))
+
+  test("ornament notes: required are steps, shown only are not and are dimmed, hidden are gone") {
     val song = parse(score(measure(1, note("C", 5, 4, orn("<trill-mark/>")) + note("D", 5, 4), fourFour)))
-    assertEquals(Practice.chords(song.tracks.head.notes, song.ppq).map(c => (c.tick, c.pitches)), Vector((0, Set(72)), (384, Set(74))))
+    val required = song.withExtras(ExtraNotes.Required, ExtraNotes.Required)
+    val shown = song.withExtras(ExtraNotes.Required, ExtraNotes.ShownOnly)
+    val hidden = song.withExtras(ExtraNotes.Required, ExtraNotes.Hidden)
+    assertEquals(steps(shown), Vector((0, Set(72)), (384, Set(74))))
+    assert(shown.tracks.head.notes.filter(_.ornament).forall(_.optional))
+    assert(shown.tracks.head.notes.exists(n => !n.ornament && !n.optional))
+    assertEquals(steps(required).size, song.tracks.head.notes.size)
+    assert(steps(required).size > 2)
+    assert(required.tracks.head.notes.forall(!_.optional))
+    assertEquals(steps(hidden), Vector((0, Set(72)), (384, Set(74))))
+    assertEquals(hidden.tracks.head.notes.size, 2)
+  }
+
+  test("grace notes: required are steps, shown only fall but are not asked for, hidden are gone") {
+    val song = parse(score(lead + measure(2, grace("D", 4) + note("E", 4, 4))))
+    val required = song.withExtras(ExtraNotes.Required, ExtraNotes.ShownOnly)
+    val shown = song.withExtras(ExtraNotes.ShownOnly, ExtraNotes.ShownOnly)
+    val hidden = song.withExtras(ExtraNotes.Hidden, ExtraNotes.ShownOnly)
+    assertEquals(steps(required).map(_._2), Vector(Set(60), Set(62), Set(64)))
+    assertEquals(steps(shown).map(_._2), Vector(Set(60), Set(64)))
+    assertEquals(shown.tracks.head.notes.count(_.grace), 1)
+    assert(shown.tracks.head.notes.filter(_.grace).forall(_.optional))
+    assertEquals(steps(hidden).map(_._2), Vector(Set(60), Set(64)))
+    assertEquals(hidden.tracks.head.notes.count(_.grace), 0)
   }
 
   test("without ornaments the song is the written notes, with chord notes starting together") {

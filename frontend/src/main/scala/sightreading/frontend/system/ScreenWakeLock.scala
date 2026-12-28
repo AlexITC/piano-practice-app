@@ -10,8 +10,8 @@ import org.scalajs.dom
 import sightreading.shared.WakeLockPolicy
 
 /**
- * Keeps the screen awake while the learner plays: every key press renews the lease, and [[tick]] drops it once
- * [[WakeLockPolicy]] says the learner stopped. The browser also drops it when the tab is hidden (the `release`
+ * Keeps the screen awake while the learner plays or the app plays by itself ([[setPlaying]]): every key press renews
+ * the lease, and [[tick]] drops it once [[WakeLockPolicy]] says nothing is going on. The browser also drops it when the tab is hidden (the `release`
  * event clears our state) and refuses a request made while hidden, so keys played meanwhile leave us without a
  * lock; coming back to the tab asks again if the lease is still running.
  */
@@ -21,6 +21,7 @@ final class ScreenWakeLock {
   private var requesting = false
   private var disposed = false
   private var lastKey = Option.empty[Double]
+  private var playing = false
 
   private val awakeVar = Var(false)
   val awake: Signal[Boolean] = awakeVar.signal
@@ -34,13 +35,20 @@ final class ScreenWakeLock {
     if (isSupported && !disposed && sentinel.isEmpty && !requesting) acquire()
   }
 
+  /** Whether the app is playing by itself (auto-play, Listen mode, a video); asks for the lock when that begins. */
+  def setPlaying(now: Boolean): Unit = {
+    val began = now && !playing
+    playing = now
+    if (began && isSupported && !disposed && sentinel.isEmpty && !requesting) acquire()
+  }
+
   def tick(nowMs: Double): Unit =
-    if (sentinel.isDefined && !WakeLockPolicy.shouldHold(lastKey, nowMs)) release()
+    if (sentinel.isDefined && !WakeLockPolicy.shouldHold(lastKey, nowMs, playing)) release()
 
   private val onVisibility: js.Function1[dom.Event, Unit] = { _ =>
     val visible = dom.document.visibilityState == "visible"
     if (isSupported && !disposed && !requesting &&
-        WakeLockPolicy.shouldReacquire(lastKey, dom.window.performance.now(), sentinel.isDefined, visible)) acquire()
+        WakeLockPolicy.shouldReacquire(lastKey, dom.window.performance.now(), playing, sentinel.isDefined, visible)) acquire()
   }
   dom.document.addEventListener("visibilitychange", onVisibility)
 

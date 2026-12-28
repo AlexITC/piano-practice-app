@@ -6,7 +6,7 @@ import com.raquo.laminar.api.L.*
 import org.scalajs.dom
 
 import sightreading.frontend.input.{MidiInput, MidiOutput}
-import sightreading.shared.{Bars, ControlKeys, EffectIntensity, EffectTheme, Gesture, HandSplit, LoopRange, LoopStart, NoteLanguage, NoteNames, SessionParams, Song, SoundOutput, Take, TrackMode}
+import sightreading.shared.{Bars, ControlKeys, EffectIntensity, EffectTheme, ExtraNotes, Gesture, HandSplit, LoopRange, LoopStart, NoteLanguage, NoteNames, SessionParams, Song, SoundOutput, Take, TrackMode}
 
 /**
  * The practice page's controls as small views, so that a shell (today the single bar with a settings popover, see
@@ -20,11 +20,11 @@ object PracticeControls {
   /** Offered for a song with a single track: where it is split into hands now, and how to change that. */
   final case class HandsControl(at: Option[Int], change: Option[Int] => Unit)
 
-  /** Offered for a song with grace notes: whether they are played now, and how to change that. */
-  final case class GracesControl(on: Boolean, change: Boolean => Unit)
+  /** Offered for a song with grace notes: what they do now, and how to change that. */
+  final case class GracesControl(now: ExtraNotes, change: ExtraNotes => Unit)
 
-  /** Offered for a song with ornaments (trills, mordents, turns, rolled chords): whether they are played now, and how to change that. */
-  final case class OrnamentsControl(on: Boolean, change: Boolean => Unit)
+  /** Offered for a song with ornaments (trills, mordents, turns, rolled chords): what they do now, and how to change that. */
+  final case class OrnamentsControl(now: ExtraNotes, change: ExtraNotes => Unit)
 
   /** Offered when the song can keep its settings in the library folder. */
   final case class FolderControl(writable: Signal[Boolean], enable: () => Unit)
@@ -228,6 +228,27 @@ object PracticeControls {
 
   // ---- Settings groups ----
 
+  private val extraLabels = Vector(ExtraNotes.Required -> "Required", ExtraNotes.ShownOnly -> "Shown only", ExtraNotes.Hidden -> "Hidden")
+
+  private def extraRow(name: String, tip: String, hint: String, now: ExtraNotes, change: ExtraNotes => Unit): HtmlElement =
+    row(
+      label(
+        title := tip,
+        s"$name ",
+        select(
+          extraLabels.map((v, text) => option(value := v.param, text)),
+          value := now.param,
+          inContext { el =>
+            onChange.mapToValue --> { v =>
+              el.ref.blur()
+              ExtraNotes.values.find(_.param == v).foreach(change)
+            }
+          }
+        )
+      ),
+      caption(hint)
+    )
+
   /** How the song waits: Easy, Fingering, Hands, Loop start. */
   def practiceGroup(c: Ctx): HtmlElement =
     rows(
@@ -268,42 +289,10 @@ object PracticeControls {
         )
       ).toList,
       c.graces.toList.map { ctl =>
-        row(
-          label(
-            title := "Play the ornament notes the score marks as grace notes. Changing it reloads the song.",
-            input(
-              tpe := "checkbox",
-              checked := ctl.on,
-              inContext { el =>
-                onChange.mapToChecked --> { v =>
-                  el.ref.blur()
-                  ctl.change(v)
-                }
-              }
-            ),
-            " Grace notes"
-          ),
-          caption("Short ornament notes before a main note.")
-        )
+        extraRow("Grace notes", "Short ornament notes before a main note. Required: Practise mode asks for them. Shown only: they fall and sound but are not asked for. Hidden: left out. Changing it reloads the song.", "Short ornament notes before a main note.", ctl.now, ctl.change)
       },
       c.ornaments.toList.map { ctl =>
-        row(
-          label(
-            title := "Play the ornaments the score marks: trills, mordents, turns and rolled chords. The extra notes fall but are not asked for in Practise mode. Changing it reloads the song.",
-            input(
-              tpe := "checkbox",
-              checked := ctl.on,
-              inContext { el =>
-                onChange.mapToChecked --> { v =>
-                  el.ref.blur()
-                  ctl.change(v)
-                }
-              }
-            ),
-            " Ornaments"
-          ),
-          caption("Trills, mordents, turns and rolled chords.")
-        )
+        extraRow("Ornaments", "The ornaments the score marks: trills, mordents, turns and rolled chords. Required: Practise mode asks for every extra note. Shown only: they fall and sound but are not asked for. Hidden: played as written. Changing it reloads the song.", "Trills, mordents, turns and rolled chords.", ctl.now, ctl.change)
       },
       c.hands.toList.map { ctl =>
         row(

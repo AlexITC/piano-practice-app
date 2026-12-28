@@ -9,6 +9,7 @@ import org.scalajs.dom
 
 import sightreading.frontend.input.{MidiInput, NoteEvent}
 import sightreading.frontend.media.{FilePlayback, Playback, YouTubePlayer}
+import sightreading.frontend.system.ScreenWakeLock
 import sightreading.shared.{ControlKeys, Gesture, VideoLoop, YouTubeLink}
 
 /**
@@ -144,14 +145,20 @@ object VideoApp {
       }
     }
 
+    val wake = new ScreenWakeLock
+
     def onNote(ev: NoteEvent): Unit = ev match {
       case NoteEvent.On(pitch) if ControlKeys.Zone(pitch) => detector = detector.down(pitch, dom.window.performance.now())
-      case NoteEvent.On(_)                                => if (waiting.now() && duration.now() > 0) play()
+      case NoteEvent.On(_)                                =>
+        wake.keyPressed(dom.window.performance.now())
+        if (waiting.now() && duration.now() > 0) play()
       case NoteEvent.Off(pitch)                           => detector = detector.up(pitch, dom.window.performance.now())
     }
 
     def tick(): Unit = {
       val now = dom.window.performance.now()
+      wake.setPlaying(duration.now() > 0 && current.playing)
+      wake.tick(now)
       if (duration.now() > 0) {
         val (next, fired) = detector.poll(now)
         detector = next
@@ -331,6 +338,7 @@ object VideoApp {
         },
         _ => {
           ticker.foreach(dom.window.clearInterval)
+          wake.dispose()
           objectUrl.foreach(dom.URL.revokeObjectURL)
         }
       )

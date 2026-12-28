@@ -26,17 +26,17 @@ object AutoPlay {
     notes.filter(n => n.start <= position && position < n.end).map(n => n.pitch -> n.track).toMap
 }
 
-/** The screen stays awake while keys are played and for a minute after the last one. */
+/** The screen stays awake while the app plays by itself (`playing`), and while keys are played and for a minute after the last one. */
 object WakeLockPolicy {
 
   val TimeoutMs: Double = 60_000.0
 
-  def shouldHold(lastKeyMs: Option[Double], nowMs: Double): Boolean =
-    lastKeyMs.exists(nowMs - _ < TimeoutMs)
+  def shouldHold(lastKeyMs: Option[Double], nowMs: Double, playing: Boolean): Boolean =
+    playing || lastKeyMs.exists(nowMs - _ < TimeoutMs)
 
   /** Back on a visible tab without the lock (the browser dropped it or refused it while hidden) and the lease still runs. */
-  def shouldReacquire(lastKeyMs: Option[Double], nowMs: Double, holding: Boolean, visible: Boolean): Boolean =
-    visible && !holding && shouldHold(lastKeyMs, nowMs)
+  def shouldReacquire(lastKeyMs: Option[Double], nowMs: Double, playing: Boolean, holding: Boolean, visible: Boolean): Boolean =
+    visible && !holding && shouldHold(lastKeyMs, nowMs, playing)
 }
 
 final case class LibraryItem(title: String, midi: String, cover: Option[String])

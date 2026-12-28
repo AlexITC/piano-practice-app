@@ -20,7 +20,7 @@ class PracticeSuite extends munit.FunSuite {
 
   test("ornament notes are not steps, and a rolled chord stays one step") {
     val main = SongNote(60, 0, 40, 0, written = Some((0, 480)))
-    val extra = SongNote(62, 40, 80, 0, ornament = true)
+    val extra = SongNote(62, 40, 80, 0, ornament = true, optional = true)
     val roll = Seq(SongNote(64, 0, 480, 0, written = Some((0, 480))), SongNote(67, 24, 480, 0, written = Some((0, 480))), SongNote(72, 48, 480, 0, written = Some((0, 480))))
     assertEquals(Practice.chords(Seq(main, extra), 480).map(_.pitches), Vector(Set(60)))
     assertEquals(Practice.chords(roll, 480), Vector(Chord(0, Set(64, 67, 72), Map(64 -> 0, 67 -> 0, 72 -> 0))))
