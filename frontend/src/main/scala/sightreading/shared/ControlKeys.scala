@@ -52,7 +52,7 @@ object ControlKeys {
     case Gesture.Previous => "The same number of bars, one step earlier."
     case Gesture.Next     => "The same number of bars, one step later."
     case Gesture.Half     => "Keep the first half of the loop."
-    case Gesture.Double   => "Join the loop with its neighbour, which doubles it."
+    case Gesture.Double   => "Keep the start, double the length: the loop grows to the right."
     case Gesture.Record   => "Start recording what you play, or stop and keep the take. These are the top keys."
   }
 

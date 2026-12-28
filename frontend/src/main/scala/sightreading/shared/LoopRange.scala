@@ -69,15 +69,9 @@ object LoopRange {
     }
   }
 
-  /**
-   * Twice the length. A loop that sits on a multiple of its own length grows to the block of twice that size
-   * it belongs to (bars 9-12 becomes 9-16, then 1-16); any other loop grows forward. None once nothing can grow.
-   */
+  /** Twice the length: the start stays and the end moves later, up to the end of the song. None once the end is reached. */
   def doubled(r: LoopRange, song: Song): Option[LoopRange] = {
-    val length = r.end - r.start
-    val size = 2 * length
-    val start = if (length > 0 && r.start % length == 0) r.start / size * size else r.start
-    val grown = clamp(start, start + size, song)
-    Option.when(grown != r && grown.start <= r.start && grown.end >= r.end)(grown)
+    val grown = clamp(r.start, math.min(r.end + (r.end - r.start), song.lengthTicks), song)
+    Option.when(grown.end > r.end)(grown)
   }
 }

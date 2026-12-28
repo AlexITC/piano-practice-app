@@ -139,7 +139,7 @@ object VideoApp {
         case Gesture.Previous => moveLoop(VideoLoop.neighbour(loop.now(), -1, d), "No earlier section")
         case Gesture.Next     => moveLoop(VideoLoop.neighbour(loop.now(), 1, d), "No later section")
         case Gesture.Half     => moveLoop(VideoLoop.half(loop.now(), d), "The loop is already as short as it gets")
-        case Gesture.Double   => moveLoop(VideoLoop.doubled(loop.now(), d), "The loop already covers all it can")
+        case Gesture.Double   => moveLoop(VideoLoop.doubled(loop.now(), d), "The loop already reaches the end")
         case Gesture.Record   => ()
       }
     }
