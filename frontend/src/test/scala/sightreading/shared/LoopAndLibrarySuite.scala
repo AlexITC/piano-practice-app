@@ -54,6 +54,14 @@ class LoopAndLibrarySuite extends munit.FunSuite {
     assert(!WakeLockPolicy.shouldHold(Some(1000.0), 61000.0))
   }
 
+  test("wake lock is asked again on return to a visible tab only while the lease runs") {
+    assert(WakeLockPolicy.shouldReacquire(Some(1000.0), 30000.0, holding = false, visible = true))
+    assert(!WakeLockPolicy.shouldReacquire(Some(1000.0), 30000.0, holding = true, visible = true))
+    assert(!WakeLockPolicy.shouldReacquire(Some(1000.0), 30000.0, holding = false, visible = false))
+    assert(!WakeLockPolicy.shouldReacquire(Some(1000.0), 61000.0, holding = false, visible = true))
+    assert(!WakeLockPolicy.shouldReacquire(None, 5.0, holding = false, visible = true))
+  }
+
   test("library pairs a cover with the same name, in any extension case") {
     val items = LibraryScan.scan(Seq("b.mid", "A Song.MID", "a song.PNG", "b.jpg", "b.png", "notes.txt", "c.midi", "x/y.mid"))
     assertEquals(
