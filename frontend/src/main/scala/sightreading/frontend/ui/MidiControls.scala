@@ -11,7 +11,10 @@ object MidiControls {
   private val firefox: Boolean = MidiText.isFirefox(dom.window.navigator.userAgent)
 
   /** Connects on mount and keeps the device list current. Attach it once, to an element that is always mounted. */
-  def connection(midi: MidiInput): Modifier[HtmlElement] = Seq(midi.bindings, onMountCallback(_ => midi.connect()))
+  def connection(midi: MidiInput): Modifier[HtmlElement] = Seq(midi.bindings, connect(midi))
+
+  /** Asks for access when mounted, leaving cleanup to whoever owns `midi` (a part that is rebuilt must not dispose it). */
+  def connect(midi: MidiInput): Modifier[HtmlElement] = onMountCallback(_ => midi.connect())
 
   def message(midi: MidiInput, keyboardFallback: Boolean): Signal[String] =
     midi.status.combineWith(midi.devices, midi.selected).map((st, d, sel) => MidiText.message(st, d, sel, keyboardFallback, firefox))
@@ -84,7 +87,7 @@ object MidiControls {
       child.text <-- message(midi, keyboardFallback)
     )
 
-  /** A small dot: green while a device is connected, red otherwise, with the full status as its tooltip. Also connects, so keep it mounted. */
+  /** A small dot: green while a device is connected, red otherwise, with the full status as its tooltip. Also connects, so keep it mounted; the caller attaches `midi.bindings` once. */
   def dot(midi: MidiInput, keyboardFallback: Boolean): HtmlElement = {
     val connected = midi.status.combineWith(midi.devices, midi.selected).map { (st, d, sel) =>
       st == MidiStatus.Ready && sel.exists(id => d.exists(_.id == id))
@@ -92,7 +95,7 @@ object MidiControls {
     span(
       cls := "midi-dot",
       role := "img",
-      connection(midi),
+      connect(midi),
       backgroundColor <-- connected.map(c => if (c) "#2eaa5a" else "#e5484d"),
       title <-- message(midi, keyboardFallback),
       aria.label <-- message(midi, keyboardFallback)
